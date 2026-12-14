@@ -1,0 +1,10 @@
+{
+  "source": "match_a.mp4",
+  "frame_size": [1920, 1080],
+  "points": {
+    "far_left": [732, 419], "net_left": [568, 506], "net_centre": [940, 504],
+    "service_near_left": [74, 808], "t_near": [952, 868], "service_near_right": [1815, 748]
+  },
+  "lens": {"k1": -1.302, "k2": -0.322},
+  "still_at_s": 900
+}

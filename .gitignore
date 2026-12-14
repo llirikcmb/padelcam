@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[codz]
+*.egg-info/
+build/
+dist/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+.coverage
+htmlcov/
+
+# Secrets and local environment
+.env
+.envrc
+
+# Footage, labels, models and outputs are never committed: the videos are
+# third-party (YouTube, broadcast rights), the labels are fetched from Zenodo,
+# the models are built on the machine. scripts/get_*.sh recreate data/.
+data/
+models/
+*.mp4
+*.mkv
+*.engine
+*.onnx
+*.pt
+
+# calibration overlays are frames of the recordings: made by `make fit`, not shared
+configs/*.jpg

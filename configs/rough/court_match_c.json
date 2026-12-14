@@ -1,0 +1,9 @@
+{
+  "source": "match_c.mp4",
+  "frame_size": [1920, 1080],
+  "points": {
+    "far_left": [764, 467], "far_right": [1102, 468], "t_far": [941, 485],
+    "net_left": [591, 549], "net_right": [1287, 563], "net_centre": [943, 553],
+    "t_near": [952, 863]
+  }
+}

@@ -1,0 +1,70 @@
+{
+  "source": "match_a.mp4",
+  "frame_size": [
+    1920,
+    1080
+  ],
+  "points": {
+    "far_left": [
+      719.1,
+      426.5
+    ],
+    "far_right": [
+      1155.2,
+      413.5
+    ],
+    "service_far_left": [
+      682.9,
+      445.2
+    ],
+    "service_far_right": [
+      1192.3,
+      429.8
+    ],
+    "service_near_left": [
+      86.4,
+      810.4
+    ],
+    "service_near_right": [
+      1812.3,
+      748.5
+    ],
+    "t_far": [
+      937.6,
+      434.4
+    ],
+    "t_near": [
+      952.5,
+      867.5
+    ],
+    "net_centre": [
+      939.7,
+      510.3
+    ],
+    "net_left": [
+      532.7,
+      526.4
+    ],
+    "net_right": [
+      1347.0,
+      500.9
+    ]
+  },
+  "lens": {
+    "k1": -1.3606,
+    "k2": -0.496,
+    "cx": 985.7,
+    "cy": 563.2
+  },
+  "still_at_s": 900.0,
+  "names": {},
+  "fit_rms": {
+    "service_far": 1.04,
+    "service_near": 0.5,
+    "centre": 0.2,
+    "wall_left": 2.22,
+    "wall_right": 1.9,
+    "wall_far": 3.19,
+    "net": 1.05
+  }
+}

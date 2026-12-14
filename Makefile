@@ -1,0 +1,56 @@
+# Task runner for padelcam development. `make help` lists the targets.
+.DEFAULT_GOAL := help
+SHELL := /bin/sh
+
+help: ## show this help
+	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-16s %s\n", $$1, $$2}'
+
+samples: ## download the three match recordings from YouTube into data/samples/ (about 8 GB)
+	scripts/get_samples.sh
+
+labels: ## download the PadelTracker100 labels from Zenodo into data/padeltracker100/ (70 MB)
+	scripts/get_labels.sh
+
+MATCH ?= match_a
+# match A's replay camera has its distortion centre off the frame centre
+FIT_ARGS_match_a = --free-centre
+START ?= 900
+DURATION ?= 60
+probe: ## print duration, fps and size of data/samples/$(MATCH).mp4
+	uv run padelcam probe data/samples/$(MATCH).mp4
+
+calibrate: ## click rough court points on a still of $(MATCH), write configs/rough/court_$(MATCH).json
+	uv run tools/court_editor.py data/samples/$(MATCH).mp4 configs/rough/court_$(MATCH).json
+
+fit: ## refine the rough points from the court lines, write configs/court_$(MATCH).json and .jpg
+	@mkdir -p data/cal
+	uv run padelcam fit-court data/samples/$(MATCH).mp4 --court configs/rough/court_$(MATCH).json \
+	  --out configs/court_$(MATCH).json --plate data/cal/$(MATCH)_plate.png \
+	  --debug configs/court_$(MATCH).jpg $(FIT_ARGS_$(MATCH))
+
+drift: ## court lines every 10 minutes of $(MATCH) against its calibration
+	uv run padelcam drift data/samples/$(MATCH).mp4 --court configs/court_$(MATCH).json
+
+track: ## stage 1 on data/samples/$(MATCH).mp4 from START for DURATION seconds (GPU)
+	@mkdir -p data/tracks data/cal
+	uv run padelcam track data/samples/$(MATCH).mp4 --out data/tracks/$(MATCH)_$(START).jsonl \
+	  --start $(START) --duration $(DURATION) --plate data/cal/$(MATCH)_plate.png
+
+cuts: ## edit cuts (jumps in time) in that stretch, for stage 2
+	@mkdir -p data/cuts
+	uv run padelcam cuts data/samples/$(MATCH).mp4 --out data/cuts/$(MATCH)_$(START).json \
+	  --start $(START) --duration $(DURATION)
+
+players: ## stage 2: players, positions and the debug video for that stretch
+	uv run padelcam players data/tracks/$(MATCH)_$(START).jsonl --court configs/court_$(MATCH).json \
+	  --cuts data/cuts/$(MATCH)_$(START).json \
+	  --positions data/positions/$(MATCH)_$(START).jsonl \
+	  --debug-write data/debug/$(MATCH)_$(START).mp4 --video data/samples/$(MATCH).mp4
+
+test: ## run the test suite
+	uv run pytest -q
+
+lint: ## ruff check and format check
+	uv run ruff check . && uv run ruff format --check .
+
+.PHONY: help samples labels probe calibrate fit drift track cuts players test lint

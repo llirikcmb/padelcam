@@ -1,0 +1,57 @@
+#!/usr/bin/env sh
+# Download the three match recordings the pilot is built and measured on
+# into data/samples/. All three are public YouTube videos filmed from a fixed
+# camera behind and above the court; they stay on this machine and are not
+# redistributed (see README, "Footage and licences").
+#
+#   match_a  Padel Flow, "Watch Beginner Padel Players Face Off | Full Game"
+#            club replay camera, strong wide-angle distortion, 1080p60, 54 min
+#   match_b  SCI-MX Padel Series Manchester, Tapia/Chingotto vs Garrido/Aguirre,
+#            exhibition, one fixed camera behind the back glass (reflections),
+#            professionals, 1080p25, 57 min
+#   match_c  Explore Padel, "Intermediate LvL 2+ | Full Match"
+#            another club, wide-angle camera, 1080p25, 28 min
+#
+# `EXTRA=1` also fetches two reserves: the second SCI-MX exhibition
+# (Augsburger/Lebron vs Garrido/Yanguas, 30 min) and the FIP World
+# Championships 2024 final broadcast (replays and close-ups, 2 h), for the
+# optional main-view filter.
+#
+# Video only (no audio), H.264 when YouTube offers it, so OpenCV decodes it
+# with the stock FFmpeg. Needs yt-dlp: `uv tool install yt-dlp` or any
+# recent version on PATH. A file that is already complete is skipped.
+set -eu
+
+cd "$(dirname "$0")/.."
+DEST="${SAMPLES_DIR:-data/samples}"
+mkdir -p "$DEST"
+
+if command -v yt-dlp >/dev/null 2>&1; then
+    YTDLP=yt-dlp
+else
+    YTDLP="uvx yt-dlp"
+fi
+
+get() {
+    name=$1
+    id=$2
+    out="$DEST/$name.mp4"
+    if [ -f "$out" ] && [ ! -f "$out.part" ]; then
+        echo "skip  $out"
+        return
+    fi
+    echo "get   $name (youtube $id)"
+    $YTDLP --no-warnings --no-playlist \
+        -f "bv*[height<=1080][vcodec^=avc1][ext=mp4]/bv*[height<=1080][ext=mp4]/bv*[height<=1080]" \
+        --merge-output-format mp4 \
+        -o "$out" "https://www.youtube.com/watch?v=$id"
+}
+
+get match_a CkVep4rP2dI
+get match_b Qg4o87Yvw8M
+get match_c sW1huGNKY8U
+if [ "${EXTRA:-0}" = "1" ]; then
+    get extra_scimx2 vBysqImXIGM
+    get extra_fip2024_broadcast cYE-wOiUwpA
+fi
+echo "samples in $DEST"

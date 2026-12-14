@@ -1,0 +1,35 @@
+[project]
+name = "padelcam"
+version = "0.1.0"
+description = "Match report from one fixed padel-court camera: players, ball, rallies, strokes, minimap"
+readme = "README.md"
+authors = [
+    { name = "Kirill Kolmakov", email = "llirikcmb@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "lap>=0.5.14",
+    "numpy>=2",
+    "opencv-python>=4.10",
+    "pydantic>=2.14.4",
+    "scipy>=1.14",
+    "supervision>=0.32.3",
+    "ultralytics>=8.4.220",
+]
+
+[project.scripts]
+padelcam = "padelcam.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.12.23,<0.14"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "matplotlib>=3.11.2",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+line-length = 88
