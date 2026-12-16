@@ -148,7 +148,9 @@ class PlayersConfig(BaseModel):
 class BallConfig(BaseModel):
     """Ball candidates (padelcam.ball.detect)."""
 
-    weights: str = "models/wasb/wasb_tennis.pth.tar"
+    # WASB fine-tuned on matches A and C2 (configs/ball_train.json); the
+    # tennis weights it started from stay in models/wasb/wasb_tennis.pth.tar
+    weights: str = "models/wasb/wasb_padel_ac2.pth.tar"
     # kept low on purpose: the tracker chooses, and a weak peak on a
     # blurred ball is often the only sign of it
     threshold: float = Field(default=0.3, gt=0, lt=1)

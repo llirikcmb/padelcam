@@ -1,4 +1,4 @@
-"""Fine-tune the ball network on hand labels of one match.
+"""Fine-tune the ball network on hand labels of one or more matches.
 
 The labels (tools/ball_labeler.py) are sparse: one frame in every few
 processed frames says where the ball is (vis 1), that there is no ball of
@@ -15,6 +15,11 @@ and the weighted binary cross-entropy of TrackNet (focal with gamma 2).
 Frames are decoded once into a uint8 cache at the network's input size
 (4 GB for 5 minutes at 30 fps), so epochs read from disk instead of
 decoding 1080p video again.
+
+A training plan (JSON) names the weights to start from (init) and lists
+the sources: for each, the video, its labels,
+its cache folder, the stretch (start, duration in seconds) and val_from
+(seconds): labels from there on are held out and pick the epoch.
 """
 
 from __future__ import annotations
@@ -81,9 +86,12 @@ class Sample:
     start: int  # first cache position of the window
     pos: int  # 0..2, which output map is labelled
     xy: tuple[float, float] | None  # ball at the network's size, or none
+    src: int = 0  # which source's cache
 
 
-def samples(index: list[int], labels: dict[int, Label], scale) -> list[Sample]:
+def samples(
+    index: list[int], labels: dict[int, Label], scale, src: int = 0
+) -> list[Sample]:
     """Every window of three cached frames that holds a labelled frame."""
     where = {f: i for i, f in enumerate(index)}
     out = []
@@ -95,7 +103,7 @@ def samples(index: list[int], labels: dict[int, Label], scale) -> list[Sample]:
         for pos in range(wasb.FRAMES):
             s = i - pos
             if 0 <= s and s + wasb.FRAMES <= len(index):
-                out.append(Sample(s, pos, xy))
+                out.append(Sample(s, pos, xy, src))
     return out
 
 
@@ -108,7 +116,9 @@ def disk(xy: tuple[float, float] | None) -> np.ndarray:
 
 
 class Batches:
-    def __init__(self, frames: np.ndarray, items: list[Sample], device, augment):
+    """frames: the cache of each source (one array per Sample.src)."""
+
+    def __init__(self, frames: list[np.ndarray], items: list[Sample], device, augment):
         self.frames, self.items, self.device, self.augment = (
             frames,
             items,
@@ -119,7 +129,9 @@ class Batches:
         self.std = torch.tensor(wasb.STD, device=device).view(1, 1, 3, 1, 1)
 
     def __call__(self, batch: list[Sample], rng: np.random.Generator):
-        x = np.stack([self.frames[s.start : s.start + wasb.FRAMES] for s in batch])
+        x = np.stack(
+            [self.frames[s.src][s.start : s.start + wasb.FRAMES] for s in batch]
+        )
         y = np.stack([disk(s.xy) for s in batch])
         pos = np.array([s.pos for s in batch])
         if self.augment:
@@ -160,10 +172,11 @@ def wbce(logits: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
 @torch.no_grad()
 def validate(net, frames, val: dict[int, Label], where, scale, device, threshold):
     """On held-out labels, with the labelled frame in the middle of its
-    window: found within RADIUS_PX and false share, top peak per frame."""
+    window, top peak per frame: (found, visible, false, reported), found
+    meaning within RADIUS_PX."""
     net.eval()
     found = visible = reported = false = 0
-    mk = Batches(frames, [], device, augment=False)
+    mk = Batches([frames], [], device, augment=False)
     for f, lab in val.items():
         if lab.vis == 2 or f not in where:
             continue
@@ -186,36 +199,88 @@ def validate(net, frames, val: dict[int, Label], where, scale, device, threshold
                 found += hit
             false += not hit
     net.train()
-    return found / max(visible, 1), false / max(reported, 1)
+    return np.array([found, visible, false, reported])
+
+
+@dataclass
+class Source:
+    frames: np.ndarray
+    where: dict[int, int]  # video frame -> cache position
+    scale: tuple[float, float]
+    val: dict[int, Label]
+    name: str
+
+
+def load_plan(path: Path, step_of) -> list[tuple[dict, Path]]:
+    """The plan's sources, each with its cache filled; step_of(video) is
+    the processing step of that video."""
+    plan = json.loads(Path(path).read_text())
+    out = []
+    for src in plan["sources"]:
+        v = Path(src["video"])
+        cache = Path(src["cache"])
+        cache_frames(v, src["start"], src["start"] + src["duration"], step_of(v), cache)
+        out.append((src, cache))
+    return out
 
 
 def train(
-    cache: Path,
-    labels: dict[int, Label],
+    sources: list[tuple[Path, dict[int, Label], float | None]],
     weights: Path,
     out: Path,
-    val_from: int | None,
     epochs: int = 8,
     batch: int = 8,
     lr: float = 2e-4,
     threshold: float = 0.3,
     seed: int = 0,
 ) -> None:
-    """Fine-tune `weights` on `labels`; labels of frames >= `val_from` are
-    held out and pick the epoch that is kept (or the last one without)."""
-    meta = json.loads((cache / "index.json").read_text())
-    index = meta["frames"]
-    frames = np.load(cache / "frames.npy", mmap_mode="r")[: len(index)]
-    fw, fh = meta["frame_size"]
-    scale = (fw / W, fh / H)
-    where = {f: i for i, f in enumerate(index)}
-    train_l = {f: v for f, v in labels.items() if val_from is None or f < val_from}
-    val_l = {f: v for f, v in labels.items() if val_from is not None and f >= val_from}
-    items = samples(index, train_l, scale)
-    if val_from is not None:  # no training window may reach into the held-out part
-        cut = where.get(val_from, len(index))
-        items = [s for s in items if s.start + wasb.FRAMES <= cut]
-    log.info("%d training windows, %d held-out labels", len(items), len(val_l))
+    """Fine-tune `weights` on the labels of each (cache, labels, val_from)
+    source; labels from val_from (seconds) on are held out, and the epoch
+    with the best pooled held-out found * (1 - false) is kept (the last
+    one if nothing is held out)."""
+    srcs: list[Source] = []
+    items: list[Sample] = []
+    for k, (cache, labels, val_from_s) in enumerate(sources):
+        meta = json.loads((cache / "index.json").read_text())
+        index = meta["frames"]
+        frames = np.load(cache / "frames.npy", mmap_mode="r")[: len(index)]
+        fw, fh = meta["frame_size"]
+        scale = (fw / W, fh / H)
+        where = {f: i for i, f in enumerate(index)}
+        fps = video.probe(Path(meta["video"])).fps
+        val_from = None if val_from_s is None else round(val_from_s * fps)
+        train_l = {f: v for f, v in labels.items() if val_from is None or f < val_from}
+        val_l = {
+            f: v for f, v in labels.items() if val_from is not None and f >= val_from
+        }
+        its = samples(index, train_l, scale, k)
+        if val_from is not None:  # no training window reaches the held-out part
+            cut = next((i for i, f in enumerate(index) if f >= val_from), len(index))
+            its = [s for s in its if s.start + wasb.FRAMES <= cut]
+        items += its
+        name = Path(meta["video"]).stem
+        srcs.append(Source(frames, where, scale, val_l, name))
+        log.info(
+            "%s: %d training windows, %d held-out labels", name, len(its), len(val_l)
+        )
+
+    def held_out(net) -> tuple[float, str]:
+        tot = np.zeros(4)
+        parts = []
+        for s in srcs:
+            if not s.val:
+                continue
+            c = validate(net, s.frames, s.val, s.where, s.scale, device, threshold)
+            tot += c
+            parts.append(
+                f"{s.name} {100 * c[0] / max(c[1], 1):.1f}%/{100 * c[2] / max(c[3], 1):.1f}%"
+            )
+        fr, fa = tot[0] / max(tot[1], 1), tot[2] / max(tot[3], 1)
+        return fr * (1 - fa), (
+            f"held-out found/false {100 * fr:.1f}%/{100 * fa:.1f}% ("
+            + ", ".join(parts)
+            + ")"
+        )
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     torch.manual_seed(seed)
@@ -227,10 +292,10 @@ def train(
         opt, lr, total_steps=steps, pct_start=0.1
     )
     scaler = torch.amp.GradScaler(enabled=device.type == "cuda")
-    mk = Batches(frames, items, device, augment=True)
-    if val_l:
-        f0, e0 = validate(net, frames, val_l, where, scale, device, threshold)
-        log.info("before: held-out found %.1f%% false %.1f%%", 100 * f0, 100 * e0)
+    mk = Batches([s.frames for s in srcs], items, device, augment=True)
+    any_val = any(s.val for s in srcs)
+    if any_val:
+        log.info("before: %s", held_out(net)[1])
     best = -1.0
     out.parent.mkdir(parents=True, exist_ok=True)
     for ep in range(epochs):
@@ -253,10 +318,9 @@ def train(
             sched.step()
             total += loss.item()
         msg = f"epoch {ep + 1}/{epochs} loss {total / max(1, k + 1):.5f} ({time.perf_counter() - t0:.0f} s)"
-        if val_l:
-            fr, fa = validate(net, frames, val_l, where, scale, device, threshold)
-            score = fr * (1 - fa)
-            msg += f"  held-out found {100 * fr:.1f}% false {100 * fa:.1f}%"
+        if any_val:
+            score, text = held_out(net)
+            msg += "  " + text
             if score > best:
                 best = score
                 torch.save({"model_state_dict": net.state_dict()}, out)

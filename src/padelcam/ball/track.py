@@ -12,8 +12,12 @@
    run of weak peaks below the bias weighs nothing. Tracklets shorter than
    MIN_POINTS and still ones (a ball lying on the floor, a lamp) are left
    out; "still" is an extent under STILL_PX over the whole tracklet.
-3. Gaps. Between two chosen points less than MAX_FILL_S apart the ball is
-   interpolated (linear in time) and marked as such.
+3. Gaps. A gap shorter than MAX_FILL_S is filled only where the ball
+   plainly flew through it: a quadratic in time through up to FILL_SIDE
+   seen points on each side must fit them within FILL_RMS_PX. A hit, a
+   bounce or a switch to another ball in the gap bends the path and
+   leaves it empty, since a straight line across it puts the ball where
+   it never was. Filled points are marked as such.
 """
 
 from __future__ import annotations
@@ -33,6 +37,9 @@ MIN_POINTS = 4
 STILL_PX = 12.0
 PEAK_BIAS = 0.35
 MAX_FILL_S = 0.3
+FILL_SIDE = 4  # seen points each side of a gap the fill is fitted to
+FILL_MIN_SIDE = 2  # fewer on a side: the path cannot be checked, no fill
+FILL_RMS_PX = 3.0
 OVERLAP = 1  # frames at a tracklet's ends that may be cut for free (a hit frame)
 CUT_COST = 1.0  # entering or leaving a tracklet in its middle
 
@@ -43,6 +50,7 @@ class Tracklet:
     frames: list[int] = field(default_factory=list)
     xy: list[tuple[float, float]] = field(default_factory=list)
     peak: list[float] = field(default_factory=list)
+    mass: list[float] = field(default_factory=list)  # heatmap blob sums
 
     @property
     def first(self) -> int:
@@ -115,14 +123,15 @@ def tracklets(
             rows, cols = linear_sum_assignment(cost)
             for a, b in zip(rows, cols, strict=True):
                 if cost[a, b] < 1e9:
-                    x, y, _, p = cs[b]
+                    x, y, m, p = cs[b]
                     alive[a].frames.append(i)
                     alive[a].xy.append((x, y))
                     alive[a].peak.append(p)
+                    alive[a].mass.append(m)
                     taken.add(b)
-        for b, (x, y, _, p) in enumerate(cs):
+        for b, (x, y, m, p) in enumerate(cs):
             if b not in taken:
-                alive.append(Tracklet(nid, [i], [(x, y)], [p]))
+                alive.append(Tracklet(nid, [i], [(x, y)], [p], [m]))
                 nid += 1
     done.extend(alive)
     return sorted(done, key=lambda t: (t.first, t.id))
@@ -210,14 +219,34 @@ def ball_track(
             t = tracks[c[0]]
             x, y = t.xy[c[1]]
             out[i] = BallPoint(x, y, "seen", t.id)
-    max_fill = round(MAX_FILL_S * fps)
-    seen = [i for i, p in enumerate(out) if p is not None]
-    for a, b in itertools.pairwise(seen):
-        if 1 < b - a <= max_fill:
-            pa, pb = out[a], out[b]
-            for i in range(a + 1, b):
-                w = (i - a) / (b - a)
-                out[i] = BallPoint(
-                    pa.x + w * (pb.x - pa.x), pa.y + w * (pb.y - pa.y), "filled", -1
-                )
+    _fill(out, round(MAX_FILL_S * fps))
     return out
+
+
+def _fill(out: list[BallPoint | None], max_fill: int) -> None:
+    seen = [i for i, p in enumerate(out) if p is not None]
+    for k, (a, b) in enumerate(itertools.pairwise(seen)):
+        if not 1 < b - a <= max_fill:
+            continue
+        # the run of seen points on each side, no gap longer than this one
+        left = [a]
+        for j in range(k - 1, -1, -1):
+            if len(left) == FILL_SIDE or left[-1] - seen[j] > max_fill:
+                break
+            left.append(seen[j])
+        right = [b]
+        for j in range(k + 2, len(seen)):
+            if len(right) == FILL_SIDE or seen[j] - right[-1] > max_fill:
+                break
+            right.append(seen[j])
+        if min(len(left), len(right)) < FILL_MIN_SIDE:
+            continue
+        t = np.array(left[::-1] + right, float)
+        xy = np.array([(out[i].x, out[i].y) for i in t.astype(int)])
+        coef = np.polyfit(t - a, xy, 2)  # (3, 2): x and y at once
+        fit = np.stack([np.polyval(coef[:, d], t - a) for d in (0, 1)], axis=1)
+        if np.sqrt(np.mean(np.sum((fit - xy) ** 2, axis=1))) > FILL_RMS_PX:
+            continue
+        for i in range(a + 1, b):
+            x, y = (np.polyval(coef[:, d], i - a) for d in (0, 1))
+            out[i] = BallPoint(float(x), float(y), "filled", -1)

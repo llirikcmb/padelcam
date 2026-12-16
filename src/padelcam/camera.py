@@ -65,6 +65,24 @@ class Camera:
         uv[c[:, 2] <= 0] = np.nan
         return self.lens.distort(uv) if raw else uv
 
+    def reach(self, uv: np.ndarray, ceiling_m: float) -> np.ndarray:
+        """(n, 2) raw pixels -> (n,) how far (m) from the camera each line
+        of sight still runs inside our court, the walls' lines and up to
+        ceiling_m; 0 where it never enters. A ball seen there is at most
+        that far away, if it is ours at all."""
+        und = self.lens.undistort(np.asarray(uv, dtype=np.float64).reshape(-1, 2))
+        d = np.c_[und, np.ones(len(und))] @ np.linalg.inv(self.K).T @ self.R
+        d /= np.linalg.norm(d, axis=1, keepdims=True)
+        c = -self.R.T @ self.t
+        lo = np.array([0.0, 0.0, -ceiling_m])
+        hi = np.array([court.WIDTH_M, court.LENGTH_M, 0.0])
+        with np.errstate(divide="ignore", invalid="ignore"):
+            a, b = (lo - c) / d, (hi - c) / d
+        enter = np.nanmax(np.where(np.isnan(a), -np.inf, np.minimum(a, b)), axis=1)
+        leave = np.nanmin(np.where(np.isnan(a), np.inf, np.maximum(a, b)), axis=1)
+        enter = np.maximum(enter, 0.0)
+        return np.where(leave > enter, leave, 0.0)
+
 
 def to_internal(xyh: np.ndarray) -> np.ndarray:
     X = np.asarray(xyh, dtype=np.float64).reshape(-1, 3).copy()

@@ -59,8 +59,20 @@ def test_the_flight_is_chosen_over_clutter_and_a_lamp():
     pts = track.ball_track(cands, 25.0)
     for i, p in enumerate(pts):
         assert p is not None
-        assert abs(p.x - xs[i]) < 3 and abs(p.y - ys[i]) < 20
+        assert abs(p.x - xs[i]) < 3 and abs(p.y - ys[i]) < 3
         assert p.kind == ("filled" if i in (12, 13, 14) else "seen")
+
+
+def test_a_gap_over_a_bounce_is_left_empty():
+    """Down to the floor and up again, the bounce itself unseen: a line
+    across it would put the ball above the floor where it never was."""
+    cands = []
+    for i in range(30):
+        x, y = 400.0 + 15 * i, 300.0 + 25 * (15 - abs(i - 15))
+        cands.append([] if i in (14, 15, 16) else [(x, y, 3.0, 0.8)])
+    pts = track.ball_track(cands, 25.0)
+    assert all(pts[i] is None for i in (14, 15, 16))
+    assert all(pts[i] is not None for i in (10, 13, 17, 20))
 
 
 def test_long_gaps_are_not_filled_and_two_flights_do_not_merge():

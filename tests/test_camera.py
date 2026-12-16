@@ -38,3 +38,14 @@ def test_heights_project_above_the_floor():
     assert top[1] < floor[1]  # up in the world is up in the image
     behind = cam.project(np.array([[5.0, 30.0, 1.0]]))
     assert np.isnan(behind).all()
+
+
+def test_reach_is_how_far_a_line_of_sight_stays_in_the_court():
+    cam = Camera.from_court(synthetic())
+    centre = cam.centre
+    on_floor = np.array([[5.0, 6.0, 0.0], [-6.0, 12.0, 0.0]])  # ours; next court
+    near, out = cam.reach(cam.project(on_floor), ceiling_m=10.0)
+    assert abs(near - np.linalg.norm(on_floor[0] - centre)) < 0.05
+    # the next court's floor is seen through our left wall, near the camera
+    left_wall = centre + (on_floor[1] - centre) * (centre[0] / (centre[0] + 6.0))
+    assert abs(out - np.linalg.norm(left_wall - centre)) < 0.05

@@ -1,0 +1,21 @@
+{
+  "init": "models/wasb/wasb_tennis.pth.tar",
+  "sources": [
+    {
+      "video": "data/samples/match_a.mp4",
+      "labels": "data/labels/ball_train_a.csv",
+      "cache": "data/cache/ball_a_1200",
+      "start": 1200,
+      "duration": 300,
+      "val_from": 1440
+    },
+    {
+      "video": "data/samples/match_c2.mp4",
+      "labels": "data/labels/ball_train_c2.csv",
+      "cache": "data/cache/ball_c2_1200",
+      "start": 1200,
+      "duration": 300,
+      "val_from": 1440
+    }
+  ]
+}

@@ -5,7 +5,7 @@ SHELL := /bin/sh
 help: ## show this help
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-16s %s\n", $$1, $$2}'
 
-samples: ## download the three match recordings from YouTube into data/samples/ (about 8 GB)
+samples: ## download the match recordings from YouTube into data/samples/ (about 10 GB)
 	scripts/get_samples.sh
 
 labels: ## download the PadelTracker100 labels from Zenodo into data/padeltracker100/ (70 MB)
@@ -36,6 +36,11 @@ track: ## stage 1 on data/samples/$(MATCH).mp4 from START for DURATION seconds (
 	uv run padelcam track data/samples/$(MATCH).mp4 --out data/tracks/$(MATCH)_$(START).jsonl \
 	  --start $(START) --duration $(DURATION) --plate data/cal/$(MATCH)_plate.png
 
+ball: ## ball candidates on data/samples/$(MATCH).mp4 from START for DURATION seconds (GPU)
+	@mkdir -p data/ball
+	uv run padelcam ball data/samples/$(MATCH).mp4 --out data/ball/$(MATCH)_$(START).jsonl \
+	  --start $(START) --duration $(DURATION)
+
 cuts: ## edit cuts (jumps in time) in that stretch, for stage 2
 	@mkdir -p data/cuts
 	uv run padelcam cuts data/samples/$(MATCH).mp4 --out data/cuts/$(MATCH)_$(START).json \
@@ -53,4 +58,4 @@ test: ## run the test suite
 lint: ## ruff check and format check
 	uv run ruff check . && uv run ruff format --check .
 
-.PHONY: help samples labels probe calibrate fit drift track cuts players test lint
+.PHONY: help samples labels probe calibrate fit drift track ball cuts players test lint

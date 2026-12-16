@@ -14,6 +14,12 @@ image to measure anything, and the fit is not one of the far-away
 solutions a nearly straight path allows (those say nothing about the
 depth). A tracklet is outside if most of its usable windows are; without
 usable windows it is not judged.
+
+Short or nearly straight tracklets give gravity nothing to measure, so a
+second test looks at brightness instead: where a line of sight stays in
+our court for only a few metres (through the side glass near the
+camera), our ball would be close and show large and bright; a faint
+blob there is a ball further away, beyond the glass (faint_and_near).
 """
 
 from __future__ import annotations
@@ -34,6 +40,12 @@ MAX_RMS_PX = 2.0
 MARGIN_M = 0.3  # past the wall line before a ball counts as outside
 FAR_M = 40.0  # fits further than this from the court are not depths
 DEPTHS_M = (3.0, 6.0, 10.0, 15.0, 22.0, 32.0)  # starting guesses
+# faint_and_near, set on match A only: blob mass (heatmap sum at the
+# network's 512x288; it depends on the weights) and how far a line of
+# sight runs in our court
+FAINT_MASS = 9.0
+NEAR_M = 8.0
+CEILING_M = 10.0
 
 
 def _basis(t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -116,3 +128,11 @@ def outside(cam: Camera, tr: Tracklet, fps: float) -> bool | None:
     if ins == outs == 0:
         return None
     return bool(outs > ins)
+
+
+def faint_and_near(cam: Camera, tr: Tracklet) -> bool:
+    """True if the tracklet is too faint for a ball as near as it would
+    have to be to be in our court."""
+    if not tr.mass or np.median(tr.mass) >= FAINT_MASS:
+        return False
+    return bool(np.median(cam.reach(np.asarray(tr.xy), CEILING_M)) < NEAR_M)

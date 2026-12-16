@@ -33,3 +33,14 @@ def test_a_short_or_still_track_is_not_judged():
     still.xy = [still.xy[0]] * len(still.xy)
     assert flight.outside(cam, short, 25.0) is None
     assert flight.outside(cam, still, 25.0) is None
+
+
+def test_a_faint_ball_seen_through_the_side_glass_is_not_ours():
+    cam = Camera.from_court(synthetic())
+    theirs = thrown(cam, (-6.0, 8.0, 1.0), (0.0, -2.0, 1.0), n=6)
+    ours = thrown(cam, (3.0, 6.0, 1.0), (0.0, -2.0, 1.0), n=6)
+    theirs.mass = ours.mass = [3.0] * 6  # equally faint
+    assert flight.faint_and_near(cam, theirs) is True
+    assert flight.faint_and_near(cam, ours) is False  # far down our court
+    theirs.mass = [15.0] * 6
+    assert flight.faint_and_near(cam, theirs) is False

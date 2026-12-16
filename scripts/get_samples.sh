@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Download the three match recordings the pilot is built and measured on
+# Download the match recordings the pilot is built and measured on
 # into data/samples/. All three are public YouTube videos filmed from a fixed
 # camera behind and above the court; they stay on this machine and are not
 # redistributed (see README, "Footage and licences").
@@ -11,6 +11,12 @@
 #            professionals, 1080p25, 57 min
 #   match_c  Explore Padel, "Intermediate LvL 2+ | Full Match"
 #            another club, wide-angle camera, 1080p25, 28 min
+#   match_c2 Explore Padel, "Crazy Match | Intermediate LvL 3.5+ | Full Match"
+#            C's venue, the next court, camera high as in C, 1080p25, 62 min;
+#            training material for adapting to that venue, never measured on
+#   match_d  Explore Padel, "Intermediate LvL 3+ | New Partner | Full Match"
+#            a third venue, transparent walls, matches on the next courts,
+#            1080p25, 34 min; the fresh match C' for the final numbers
 #
 # `EXTRA=1` also fetches two reserves: the second SCI-MX exhibition
 # (Augsburger/Lebron vs Garrido/Yanguas, 30 min) and the FIP World
@@ -50,6 +56,8 @@ get() {
 get match_a CkVep4rP2dI
 get match_b Qg4o87Yvw8M
 get match_c sW1huGNKY8U
+get match_c2 afAFDLU3v9s
+get match_d Jy5_QcwCf8U
 if [ "${EXTRA:-0}" = "1" ]; then
     get extra_scimx2 vBysqImXIGM
     get extra_fip2024_broadcast cYE-wOiUwpA

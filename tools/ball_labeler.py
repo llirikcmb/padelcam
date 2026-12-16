@@ -18,6 +18,10 @@ floor, in a hand). Balls on other courts are not the ball.
     n           no ball of this court visible; next frame
     h           the ball is in the frame but cannot be placed (hidden,
                 one blurred streak among several); next frame
+    k           keep this frame's label as it is (when going over labelled
+                frames again); next frame
+    p           play from 0.7 s before to 0.5 s after this frame at half
+                speed, the guess ring kept in place (any key stops)
     b           back one frame
     q / Esc     save and quit (every label is saved at once anyway)
 
@@ -116,6 +120,11 @@ def main() -> int:
     )
     ap.add_argument("--ball", type=Path, help="`padelcam ball` output for the guesses")
     ap.add_argument("--settings", type=Path, default=Path("configs/settings.json"))
+    ap.add_argument(
+        "--frames",
+        type=Path,
+        help="a text file of frame numbers: go over just these again, labelled or not",
+    )
     args = ap.parse_args()
 
     info = video.probe(args.video)
@@ -131,7 +140,12 @@ def main() -> int:
         guess = {r[0]: (p.x, p.y) for r, p in zip(rows, pts, strict=True) if p}
 
     labels = load_labels(args.out)
-    k = next((i for i, f in enumerate(todo) if f not in labels), len(todo))
+    if args.frames:
+        wanted = {int(w) for w in args.frames.read_text().split()}
+        todo = [f for f in todo if f in wanted]
+        k = 0
+    else:
+        k = next((i for i, f in enumerate(todo) if f not in labels), len(todo))
     reader = Reader(args.video)
     scale = VIEW_W / info.width
     state = {"mouse": None, "click": None}
@@ -157,6 +171,30 @@ def main() -> int:
     cv2.namedWindow(ZOOM, cv2.WINDOW_AUTOSIZE)
     cv2.setMouseCallback(ZOOM, on_zoom)
     state["centre"] = None
+
+    def play(f: int, g) -> None:
+        a = max(0, f - round(0.7 * info.fps))
+        reader.cap.set(cv2.CAP_PROP_POS_FRAMES, a)
+        for i in range(a, min(info.frames, f + round(0.5 * info.fps))):
+            ok, im = reader.cap.read()
+            if not ok:
+                break
+            shown = cv2.resize(
+                im, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA
+            )
+            if g:
+                c = (int(g[0] * scale), int(g[1] * scale))
+                cv2.circle(shown, c, 14, (0, 255, 255), 2)
+            s = f"play {(i - f) / info.fps:+.2f} s" + (
+                "  <- this frame" if i == f else ""
+            )
+            cv2.putText(shown, s, (10, 30), 0, 0.8, (0, 0, 0), 4)
+            cv2.putText(shown, s, (10, 30), 0, 0.8, (255, 255, 255), 2)
+            cv2.imshow(MAIN, shown)
+            wait = 600 if i == f else round(2000 / info.fps)
+            if cv2.waitKey(wait) & 0xFF != 255:
+                break
+        reader.cache.clear()
 
     while 0 <= k < len(todo):
         f = todo[k]
@@ -207,6 +245,10 @@ def main() -> int:
             new = row(f, t)
         elif key == ord("h"):
             new = row(f, t, vis=2)
+        elif key == ord("k") and lab:
+            new = lab
+        elif key == ord("p"):
+            play(f, g)
         elif key == ord("b"):
             k = max(0, k - 1)
         elif key in (ord("q"), 27):

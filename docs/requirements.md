@@ -66,6 +66,13 @@ of them like ours and one harder:
   players on the neighbouring courts in view). The generalisation check:
   it gets a new court calibration and nothing else, no tuning, and its
   numbers are reported next to A and B.
+- Match C2: another match at C's venue (Explore Padel, 62 minutes, the
+  next court, the camera as high as in C). Never measured on: it shows
+  what labelling some minutes of a new venue buys there, with C measured
+  before and after.
+- Match D (the C' of section 9): a third venue (Explore Padel, 34
+  minutes, transparent walls, matches on the next courts). Nothing is
+  looked at or tuned on it before the final numbers.
 - Reserve, not part of the acceptance: the FIP World Championships 2024
   final broadcast (main camera behind the court, but the feed cuts to
   replays and close-ups and the camera pans a little). If time allows, the
@@ -235,7 +242,7 @@ Things that must not happen:
 - No person outside the court counted as a player, and no player label
   reassigned to a ball kid or umpire during a pause.
 - No tuning of thresholds on match C. If C needs changes, they are made,
-  then C is replaced by a fresh match C' for the final numbers.
+  then C is replaced by a fresh match C' for the final numbers (match D).
 
 ## 10. Out of scope for the pilot
 

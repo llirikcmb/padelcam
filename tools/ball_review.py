@@ -50,10 +50,11 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from ball_labeler import Reader, load_labels, save_labels
 
-from padelcam import config, video
+from padelcam import video
 from padelcam.ball import detect, track
-from padelcam.ball.carried import carried, holder, load_boxes
+from padelcam.ball.carried import holder, load_boxes
 from padelcam.ball.evaluate import RADIUS_PX
+from padelcam.ball.reject import rejector
 
 MAIN = "ball review"
 ZOOM = "ball review: -0.2 / -0.1 / now / +0.1 / +0.2 s"
@@ -150,17 +151,9 @@ def main() -> int:
     fps = header["fps"]
     frames = [r[0] for r in rows]
     boxes = load_boxes(args.tracks)
-    tests = [lambda t: carried(t, frames, boxes) is True]
-    if args.court:
-        from padelcam.ball import flight
-        from padelcam.camera import Camera
-
-        cam = Camera.from_court(config.load(args.court))
-        tests.append(lambda t: flight.outside(cam, t, fps) is True)
     print("tracking ...", flush=True)
-    points = track.ball_track(
-        [r[2] for r in rows], fps, lambda t: any(test(t) for test in tests)
-    )
+    reject = rejector(fps, args.court, args.tracks, frames)
+    points = track.ball_track([r[2] for r in rows], fps, reject)
     todo = disputed(orig, rows, points, boxes)
     print(
         f"{len(todo)} frames: "

@@ -11,7 +11,7 @@ stroke classes the pilot distinguishes and the acceptance checks:
 
 ```bash
 uv sync
-make samples                 # three public YouTube recordings into data/samples/
+make samples                 # public YouTube recordings into data/samples/
 make labels                  # PadelTracker100 labels (CC BY 4.0) into data/padeltracker100/
 make calibrate MATCH=match_a # click the court points once per camera
 make track cuts players MATCH=match_a START=900 DURATION=60
@@ -53,10 +53,11 @@ time between points cut out), where players may jump.
 ## Footage and licences
 
 No video or frames are stored in this repository. `scripts/get_samples.sh`
-downloads three public YouTube recordings for local use only (a club replay
+downloads public YouTube recordings for local use only (a club replay
 camera, a professional exhibition match from a fixed camera, a second club
-camera); their rights stay with the uploaders, and nothing from them is
-redistributed.
+camera, another match at that club for training, and a third club as the
+fresh test match); their rights stay with the uploaders, and nothing from
+them is redistributed.
 Labels come from [PadelTracker100](https://doi.org/10.5281/zenodo.17020011)
 (CC BY 4.0, NTT and University of Oviedo); its own two videos are private
 on YouTube as of December 2026, so the labels are used for what needs no

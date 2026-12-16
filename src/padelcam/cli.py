@@ -83,20 +83,15 @@ def main(argv: list[str] | None = None) -> int:
     p_bt = sub.add_parser(
         "ball-train", help="fine-tune the ball network on hand labels (GPU)"
     )
-    p_bt.add_argument("video", type=Path)
-    p_bt.add_argument("--labels", type=Path, required=True, help="ball_labeler .csv")
+    p_bt.add_argument(
+        "plan", type=Path, help="training plan .json (see padelcam.ball.train)"
+    )
     p_bt.add_argument("--out", type=Path, required=True, help="fine-tuned weights")
     p_bt.add_argument("--settings", type=Path, default=Path("configs/settings.json"))
-    p_bt.add_argument("--cache", type=Path, required=True, help="frame cache folder")
-    p_bt.add_argument("--start", type=float, required=True, help="seconds")
-    p_bt.add_argument("--duration", type=float, required=True, help="seconds")
-    p_bt.add_argument(
-        "--val-from",
-        type=float,
-        help="seconds; labels from here on pick the epoch instead of training",
-    )
     p_bt.add_argument("--epochs", type=int, default=8)
-    p_bt.add_argument("--weights", help="start from these, not the settings' ones")
+    p_bt.add_argument(
+        "--weights", help="start from these, not the plan's init or the settings'"
+    )
 
     p_be = sub.add_parser("ball-eval", help="score the ball track against hand labels")
     p_be.add_argument("ball", type=Path, help="output of `padelcam ball`")
@@ -394,21 +389,25 @@ def _ball(args) -> int:
 
 
 def _ball_train(args) -> int:
+    import json
+
     from padelcam.ball import train
     from padelcam.ball.evaluate import load_labels
 
     settings = config.load_settings(args.settings)
-    info = video.probe(args.video)
-    step = max(1, round(info.fps / settings.processing_fps))
-    end = args.start + args.duration
-    train.cache_frames(args.video, args.start, end, step, args.cache)
-    val_from = None if args.val_from is None else round(args.val_from * info.fps)
+
+    def step_of(v: Path) -> int:
+        return max(1, round(video.probe(v).fps / settings.processing_fps))
+
+    plan = train.load_plan(args.plan, step_of)
+    init = args.weights or json.loads(args.plan.read_text()).get("init")
     train.train(
-        args.cache,
-        load_labels(args.labels),
-        Path(args.weights or settings.ball.weights),
+        [
+            (cache, load_labels(Path(s["labels"])), s.get("val_from"))
+            for s, cache in plan
+        ],
+        Path(init or settings.ball.weights),
         args.out,
-        val_from,
         epochs=args.epochs,
         threshold=settings.ball.threshold,
     )
@@ -419,28 +418,14 @@ def _ball_train(args) -> int:
 def _ball_eval(args) -> int:
     from padelcam.ball.detect import read_candidates
     from padelcam.ball.evaluate import RADIUS_PX, load_labels, score
+    from padelcam.ball.reject import rejector
     from padelcam.ball.track import ball_track
 
     header, rows = read_candidates(args.ball)
     labels = load_labels(args.labels)
     frames = [r[0] for r in rows]
-    tests = []
-    if args.court:
-        from padelcam.ball import flight
-        from padelcam.camera import Camera
-
-        cam = Camera.from_court(config.load(args.court))
-        tests.append(lambda t: flight.outside(cam, t, header["fps"]) is True)
-    if args.tracks:
-        from padelcam.ball.carried import carried, load_boxes
-
-        boxes = load_boxes(args.tracks)
-        tests.append(lambda t: carried(t, frames, boxes) is True)
-
-    def reject(t):
-        return any(test(t) for test in tests)
-
-    track = ball_track([r[2] for r in rows], header["fps"], reject if tests else None)
+    reject = rejector(header["fps"], args.court, args.tracks, frames)
+    track = ball_track([r[2] for r in rows], header["fps"], reject)
     variants = {
         "detector (top peak)": {
             f: (max(c, key=lambda c: c[3])[:2] if c else None) for f, _, c in rows
