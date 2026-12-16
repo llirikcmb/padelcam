@@ -145,6 +145,16 @@ class PlayersConfig(BaseModel):
     height_memory_s: float = Field(default=3.0, gt=0)
 
 
+class BallConfig(BaseModel):
+    """Ball candidates (padelcam.ball.detect)."""
+
+    weights: str = "models/wasb/wasb_tennis.pth.tar"
+    # kept low on purpose: the tracker chooses, and a weak peak on a
+    # blurred ball is often the only sign of it
+    threshold: float = Field(default=0.3, gt=0, lt=1)
+    half: bool = True
+
+
 class Settings(BaseModel):
     """Processing settings; `configs/settings.json` overrides the defaults."""
 
@@ -152,6 +162,7 @@ class Settings(BaseModel):
     detector: DetectorConfig = DetectorConfig()
     tracker: TrackerConfig = TrackerConfig()
     players: PlayersConfig = PlayersConfig()
+    ball: BallConfig = BallConfig()
 
 
 def load_settings(path: Path | str | None) -> Settings:

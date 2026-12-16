@@ -70,6 +70,46 @@ def main(argv: list[str] | None = None) -> int:
         "--no-appearance", action="store_true", help="skip appearance descriptors"
     )
 
+    p_ball = sub.add_parser("ball", help="stage 1b: ball candidates per frame (GPU)")
+    p_ball.add_argument("video", type=Path)
+    p_ball.add_argument(
+        "--out", type=Path, required=True, help="ball candidates .jsonl"
+    )
+    p_ball.add_argument("--settings", type=Path, default=Path("configs/settings.json"))
+    p_ball.add_argument("--start", type=float, default=0.0, help="seconds")
+    p_ball.add_argument("--duration", type=float, default=None, help="seconds")
+    p_ball.add_argument("--weights", help="override the settings' ball weights")
+
+    p_bt = sub.add_parser(
+        "ball-train", help="fine-tune the ball network on hand labels (GPU)"
+    )
+    p_bt.add_argument("video", type=Path)
+    p_bt.add_argument("--labels", type=Path, required=True, help="ball_labeler .csv")
+    p_bt.add_argument("--out", type=Path, required=True, help="fine-tuned weights")
+    p_bt.add_argument("--settings", type=Path, default=Path("configs/settings.json"))
+    p_bt.add_argument("--cache", type=Path, required=True, help="frame cache folder")
+    p_bt.add_argument("--start", type=float, required=True, help="seconds")
+    p_bt.add_argument("--duration", type=float, required=True, help="seconds")
+    p_bt.add_argument(
+        "--val-from",
+        type=float,
+        help="seconds; labels from here on pick the epoch instead of training",
+    )
+    p_bt.add_argument("--epochs", type=int, default=8)
+    p_bt.add_argument("--weights", help="start from these, not the settings' ones")
+
+    p_be = sub.add_parser("ball-eval", help="score the ball track against hand labels")
+    p_be.add_argument("ball", type=Path, help="output of `padelcam ball`")
+    p_be.add_argument("--labels", type=Path, required=True, help="ball_labeler .csv")
+    p_be.add_argument(
+        "--court", type=Path, help="court_<match>.json: drop balls of other courts"
+    )
+    p_be.add_argument(
+        "--tracks",
+        type=Path,
+        help="`padelcam track` output: drop balls carried by a player",
+    )
+
     p_cuts = sub.add_parser(
         "cuts", help="find edit cuts (jumps in time) in a recording"
     )
@@ -113,6 +153,12 @@ def main(argv: list[str] | None = None) -> int:
         return _drift(args)
     if args.command == "track":
         return _track(args)
+    if args.command == "ball":
+        return _ball(args)
+    if args.command == "ball-train":
+        return _ball_train(args)
+    if args.command == "ball-eval":
+        return _ball_eval(args)
     if args.command == "cuts":
         return _cuts(args)
     if args.command == "players":
@@ -296,6 +342,130 @@ def _track(args) -> int:
         f"{n} frames in {wall:.1f} s ({n / max(wall, 1e-6):.1f} fps), "
         f"inference {stats['infer'] / max(n, 1):.1f} ms/frame -> {args.out}"
     )
+    return 0
+
+
+def _ball(args) -> int:
+    import json
+
+    from padelcam.ball.detect import BallDetector
+
+    settings = config.load_settings(args.settings)
+    cfg = settings.ball
+    weights = args.weights or cfg.weights
+    det = BallDetector(weights, threshold=cfg.threshold, half=cfg.half)
+    info = video.probe(args.video)
+    step = max(1, round(info.fps / settings.processing_fps))
+    end = None if args.duration is None else args.start + args.duration
+    stamps: list[tuple[int, float]] = []
+
+    def images():
+        for fr in video.frames(args.video, step=step, start_s=args.start, end_s=end):
+            stamps.append((fr.index, fr.t_s))
+            yield fr.image
+
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    t0 = time.perf_counter()
+    n = seen = 0
+    with open(args.out, "w") as f:
+        header = {
+            "video": str(args.video),
+            "frame_size": [info.width, info.height],
+            "fps": info.fps / step,
+            "weights": str(weights),
+            "threshold": cfg.threshold,
+        }
+        f.write(json.dumps({"header": header}) + "\n")
+        for k, cands in enumerate(det.detect(images())):
+            index, t_s = stamps[k]
+            n += 1
+            seen += bool(cands)
+            row = [
+                [round(c.x, 1), round(c.y, 1), round(c.score, 2), round(c.peak, 3)]
+                for c in cands
+            ]
+            f.write(json.dumps({"frame": index, "t": round(t_s, 3), "c": row}) + "\n")
+    wall = time.perf_counter() - t0
+    print(
+        f"{n} frames at {info.fps / step:.0f} fps in {wall:.0f} s "
+        f"({n / max(wall, 1e-6):.0f} fps); candidates in {seen} -> {args.out}"
+    )
+    return 0
+
+
+def _ball_train(args) -> int:
+    from padelcam.ball import train
+    from padelcam.ball.evaluate import load_labels
+
+    settings = config.load_settings(args.settings)
+    info = video.probe(args.video)
+    step = max(1, round(info.fps / settings.processing_fps))
+    end = args.start + args.duration
+    train.cache_frames(args.video, args.start, end, step, args.cache)
+    val_from = None if args.val_from is None else round(args.val_from * info.fps)
+    train.train(
+        args.cache,
+        load_labels(args.labels),
+        Path(args.weights or settings.ball.weights),
+        args.out,
+        val_from,
+        epochs=args.epochs,
+        threshold=settings.ball.threshold,
+    )
+    print(f"weights -> {args.out}")
+    return 0
+
+
+def _ball_eval(args) -> int:
+    from padelcam.ball.detect import read_candidates
+    from padelcam.ball.evaluate import RADIUS_PX, load_labels, score
+    from padelcam.ball.track import ball_track
+
+    header, rows = read_candidates(args.ball)
+    labels = load_labels(args.labels)
+    frames = [r[0] for r in rows]
+    tests = []
+    if args.court:
+        from padelcam.ball import flight
+        from padelcam.camera import Camera
+
+        cam = Camera.from_court(config.load(args.court))
+        tests.append(lambda t: flight.outside(cam, t, header["fps"]) is True)
+    if args.tracks:
+        from padelcam.ball.carried import carried, load_boxes
+
+        boxes = load_boxes(args.tracks)
+        tests.append(lambda t: carried(t, frames, boxes) is True)
+
+    def reject(t):
+        return any(test(t) for test in tests)
+
+    track = ball_track([r[2] for r in rows], header["fps"], reject if tests else None)
+    variants = {
+        "detector (top peak)": {
+            f: (max(c, key=lambda c: c[3])[:2] if c else None) for f, _, c in rows
+        },
+        "tracker, seen only": {
+            f: None if p is None or p.kind != "seen" else (p.x, p.y)
+            for f, p in zip(frames, track, strict=True)
+        },
+        "tracker, gaps filled": {
+            f: None if p is None else (p.x, p.y)
+            for f, p in zip(frames, track, strict=True)
+        },
+    }
+    print(
+        f"{args.ball} vs {args.labels}, within {RADIUS_PX:.0f} px"
+        + (", balls of other courts dropped" if args.court else "")
+        + (", carried balls dropped" if args.tracks else "")
+        + ":"
+    )
+    for name, pts in variants.items():
+        s = score(pts, labels)
+        print(
+            f"  {name:22s} found {s.found:4d}/{s.visible:<4d} {100 * s.found_rate:5.1f} %"
+            f"   false {s.false:4d}/{s.reported:<4d} {100 * s.false_rate:5.1f} %"
+        )
     return 0
 
 

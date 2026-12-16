@@ -1,0 +1,35 @@
+import numpy as np
+
+from padelcam.ball import flight
+from padelcam.ball.track import Tracklet
+from padelcam.camera import Camera
+from tests.test_camera import synthetic
+
+
+def thrown(cam, start, velocity, fps=25.0, n=16):
+    """The image track of a ball thrown from `start` (x, y, height)."""
+    t = np.arange(n) / fps
+    a, b = flight._basis(t)
+    p = np.array([start[0], start[1], -start[2]])
+    v = np.array([velocity[0], velocity[1], -velocity[2]])
+    X = p + np.outer(a, v) + np.outer(b, [0, 0, 1.0])
+    X[:, 2] *= -1
+    uv = cam.project(X)
+    return Tracklet(0, list(range(n)), [tuple(map(float, q)) for q in uv], [0.9] * n)
+
+
+def test_depth_from_gravity_tells_our_ball_from_the_next_court():
+    cam = Camera.from_court(synthetic())
+    ours = thrown(cam, (3.0, 14.0, 1.0), (1.0, -12.0, 5.0))
+    theirs = thrown(cam, (-6.0, 8.0, 1.0), (1.0, -10.0, 5.0))
+    assert flight.outside(cam, ours, 25.0) is False
+    assert flight.outside(cam, theirs, 25.0) is True
+
+
+def test_a_short_or_still_track_is_not_judged():
+    cam = Camera.from_court(synthetic())
+    short = thrown(cam, (3.0, 14.0, 1.0), (1.0, -12.0, 5.0), n=5)
+    still = thrown(cam, (3.0, 14.0, 0.03), (0.0, 0.0, 0.0))
+    still.xy = [still.xy[0]] * len(still.xy)
+    assert flight.outside(cam, short, 25.0) is None
+    assert flight.outside(cam, still, 25.0) is None

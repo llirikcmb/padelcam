@@ -1,0 +1,118 @@
+"""Is a tracklet a ball flying in our court? Depth from gravity.
+
+One camera cannot tell how far away a point is, but a ball in flight
+falls at 9.81 m/s^2, and how much its image path bends for that fall
+depends on its distance. So a stretch of flight, fitted as a 3D path
+(gravity, and air drag with a fixed time constant), says where the ball
+is. The ball of the next court, seen through our side glass, lands
+metres outside our walls; ours lands inside.
+
+The test runs on windows of WINDOW points along a tracklet (a tracklet
+may hold a bounce or a hit, a window rarely does). A window is used only
+if the path fits (RMS under MAX_RMS_PX), the ball moved enough in the
+image to measure anything, and the fit is not one of the far-away
+solutions a nearly straight path allows (those say nothing about the
+depth). A tracklet is outside if most of its usable windows are; without
+usable windows it is not judged.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from scipy.optimize import least_squares
+
+from padelcam.ball.track import Tracklet
+from padelcam.camera import Camera
+from padelcam.court import LENGTH_M, WIDTH_M
+
+G = 9.81
+TAU_S = 3.0  # air drag as a linear time constant (a padel ball at ~15 m/s)
+WINDOW = 11
+STEP = 3
+MIN_MOVE_PX = 15.0
+MAX_RMS_PX = 2.0
+MARGIN_M = 0.3  # past the wall line before a ball counts as outside
+FAR_M = 40.0  # fits further than this from the court are not depths
+DEPTHS_M = (3.0, 6.0, 10.0, 15.0, 22.0, 32.0)  # starting guesses
+
+
+def _basis(t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Path = p + a(t) v + b(t) g (down), linear drag with TAU_S."""
+    e = 1 - np.exp(-t / TAU_S)
+    return TAU_S * e, G * TAU_S * (t - TAU_S * e)
+
+
+def fit_path(cam: Camera, t: np.ndarray, uv: np.ndarray) -> tuple[np.ndarray, float]:
+    """Best 3D path through undistorted image points uv at times t (s):
+    (n, 3) positions as (x, y, height) in court metres, and RMS in px."""
+    t = t - t[0]
+    a, b = _basis(t)
+    KR = cam.K @ cam.R
+    Kt = cam.K @ cam.t
+    down = np.array([0.0, 0.0, 1.0])  # court z points down
+
+    def path(x):
+        return x[:3] + np.outer(a, x[3:]) + np.outer(b, down)
+
+    def residuals(x):
+        c = path(x) @ KR.T + Kt
+        z = np.maximum(c[:, 2], 1e-3)
+        return (c[:, :2] / z[:, None] - uv).ravel()
+
+    Kinv = np.linalg.inv(cam.K)
+    C = -cam.R.T @ cam.t
+
+    def ray(i):
+        d = cam.R.T @ (Kinv @ np.r_[uv[i], 1.0])
+        return d / np.linalg.norm(d)
+
+    best = None
+    span = max(t[-1], 1e-3)
+    for d in DEPTHS_M:
+        p0, p1 = C + ray(0) * d, C + ray(-1) * d
+        s = least_squares(
+            residuals, np.r_[p0, (p1 - p0) / span], method="lm", max_nfev=200
+        )
+        rms = float(np.sqrt(np.mean(s.fun**2)))
+        if best is None or rms < best[0]:
+            best = (rms, s.x)
+    rms, x = best
+    P = path(x)
+    P[:, 2] *= -1
+    return P, rms
+
+
+def outside(cam: Camera, tr: Tracklet, fps: float) -> bool | None:
+    """True if the tracklet flies outside our court, False if inside,
+    None if it cannot be told."""
+    n = len(tr.frames)
+    if n < WINDOW:
+        return None
+    t = np.asarray(tr.frames, dtype=np.float64) / fps
+    uv = cam.lens.undistort(np.asarray(tr.xy))
+    ins = outs = 0
+    for s in range(0, n - WINDOW + 1, STEP):
+        sl = slice(s, s + WINDOW)
+        if np.ptp(uv[sl], axis=0).max() < MIN_MOVE_PX:
+            continue
+        P, rms = fit_path(cam, t[sl], uv[sl])
+        if rms > MAX_RMS_PX:
+            continue
+        x, y, h = P.mean(axis=0)
+        if (
+            abs(x - WIDTH_M / 2) > FAR_M
+            or abs(y - LENGTH_M / 2) > FAR_M
+            or abs(h) > FAR_M
+        ):
+            continue
+        out = (
+            x < -MARGIN_M
+            or x > WIDTH_M + MARGIN_M
+            or y < -MARGIN_M
+            or y > LENGTH_M + MARGIN_M
+        )
+        outs += bool(out)
+        ins += not out
+    if ins == outs == 0:
+        return None
+    return bool(outs > ins)
