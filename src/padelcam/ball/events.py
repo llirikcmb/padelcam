@@ -1,0 +1,190 @@
+"""Where the ball's path breaks: hits, bounces, a ball caught or dropped.
+
+A ball in free flight draws a smooth arc in the image (a parabola, near
+enough, over a second or so). The track is cut into the fewest pieces
+that each fit a quadratic within a few pixels; neighbouring pieces share
+their end point, and those shared points are the events. Whether an event
+is a hit is for padelcam.hits to say.
+
+A racket often hides the ball at the very moment it hits it, and a served
+ball is often first seen only after the serve. So gaps give events too:
+where the path on both sides of a gap cannot be one smooth arc, the
+event goes inside the gap, at the time the two sides' straight-line
+extrapolations come closest; where the track starts or ends, the event
+is the first or last seen point, with a velocity on one side only.
+
+The velocity on each side of an event is a straight-line fit over a few
+seen points (padelcam.ball.track's "seen" positions only, never filled
+ones), short enough not to reach the next event and long enough to
+average out a pixel or two of jitter.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from padelcam.ball.track import BallPoint as Point
+
+RMS_PX = 2.0  # a piece fits its quadratic this well
+MAX_PX = 5.0  # and no point is further off than this
+MAX_GAP_S = 0.3  # a longer gap in the track ends a run
+MAX_PIECE_S = 1.5
+SIDE_POINTS = 4  # points on each side for the velocities
+SIDE_S = 0.25  # no further than this from the event
+MIN_GAP_FRAMES = 3  # unseen frames that make a gap worth its own event
+BRIDGE_S = 1.0  # a longer gap: the track ends and a new one starts
+
+
+@dataclass
+class Event:
+    k: int  # index into the track (processed frames)
+    x: float
+    y: float
+    v_in: tuple[float, float] | None  # px per frame, before the event
+    v_out: tuple[float, float] | None  # after it
+    kind: str = "corner"  # corner, gap, start or end
+
+
+def _runs(track: list[Point | None], fps: float) -> list[list[int]]:
+    """Seen positions, split where the track has a gap over MAX_GAP_S."""
+    gap = max(1, round(MAX_GAP_S * fps))
+    runs: list[list[int]] = []
+    for k, p in enumerate(track):
+        if p is None or p.kind != "seen":
+            continue
+        if runs and k - runs[-1][-1] <= gap:
+            runs[-1].append(k)
+        else:
+            runs.append([k])
+    return runs
+
+
+def _fits(t: np.ndarray, p: np.ndarray) -> bool:
+    deg = 2 if len(t) >= 4 else 1
+    m = t.mean()
+    c = np.polyfit(t - m, p, deg)
+    res = p - np.stack([np.polyval(c[:, i], t - m) for i in range(2)], axis=1)
+    e = np.linalg.norm(res, axis=1)
+    return bool(np.sqrt((e**2).mean()) <= RMS_PX and e.max() <= MAX_PX)
+
+
+def corners(track: list[Point | None], fps: float) -> list[int]:
+    """Track indices where one smooth piece of the path ends and the next
+    begins (fewest pieces, by dynamic programming over each run)."""
+    longest = max(3, round(MAX_PIECE_S * fps))
+    out: list[int] = []
+    for run in _runs(track, fps):
+        n = len(run)
+        if n < 3:
+            continue
+        t = np.asarray(run, float)
+        p = np.array([(track[k].x, track[k].y) for k in run])
+        best = [0] + [n] * (n - 1)  # pieces needed to reach point j
+        prev = [-1] * n
+        for j in range(1, n):
+            for i in range(max(0, j - longest), j - 1):
+                if best[i] + 1 < best[j] and _fits(t[i : j + 1], p[i : j + 1]):
+                    best[j], prev[j] = best[i] + 1, i
+            if prev[j] < 0:  # nothing fits: the track jumped here
+                best[j], prev[j] = best[j - 1] + 1, j - 1
+        cuts = []
+        j = prev[n - 1]
+        while j > 0:
+            cuts.append(run[j])
+            j = prev[j]
+        out.extend(sorted(cuts))
+    return out
+
+
+def _side(track: list[Point | None], k: int, step: int, reach: int) -> list[int]:
+    out = []
+    j = k + step
+    while 0 <= j < len(track) and len(out) < SIDE_POINTS and abs(j - k) <= reach:
+        p = track[j]
+        if p is not None and p.kind == "seen":
+            out.append(j)
+        j += step
+    return out
+
+
+def _velocity(track: list[Point | None], ks: list[int]) -> tuple[float, float]:
+    t = np.asarray(ks, float)
+    p = np.array([(track[j].x, track[j].y) for j in ks])
+    v = np.polyfit(t, p, 1)[0]
+    return float(v[0]), float(v[1])
+
+
+def _seen(track: list[Point | None]) -> list[int]:
+    return [k for k, p in enumerate(track) if p is not None and p.kind == "seen"]
+
+
+def _line(track, ks):
+    """Straight-line fit p(t) = a + b t over the seen points ks."""
+    t = np.asarray(ks, float)
+    p = np.array([(track[j].x, track[j].y) for j in ks])
+    b, a = np.polyfit(t, p, 1)
+    return a, b
+
+
+def gaps(track: list[Point | None], fps: float) -> list[Event]:
+    """Events inside gaps and where the track starts or ends (see the
+    module text)."""
+    reach = max(2, round(SIDE_S * fps))
+    bridge = round(BRIDGE_S * fps)
+    seen = _seen(track)
+    out = []
+    for k0, k1 in zip([None, *seen], [*seen, None], strict=True):
+        if k0 is not None and k1 is not None and k1 - k0 - 1 < MIN_GAP_FRAMES:
+            continue
+        before = [] if k0 is None else sorted([k0, *_side(track, k0, -1, reach)])
+        after = [] if k1 is None else sorted([k1, *_side(track, k1, 1, reach)])
+        both = k0 is not None and k1 is not None and k1 - k0 <= bridge
+        if both and len(before) >= 2 and len(after) >= 2:
+            ks = before + after
+            t = np.asarray(ks, float)
+            p = np.array([(track[j].x, track[j].y) for j in ks])
+            if len(ks) >= 4 and _fits(t, p):
+                continue  # one arc through the gap: the ball was only hidden
+            a0, b0 = _line(track, before)
+            a1, b1 = _line(track, after)
+            ts = np.arange(k0, k1 + 1, dtype=float)
+            d = np.linalg.norm(
+                (a0 + np.outer(ts, b0)) - (a1 + np.outer(ts, b1)), axis=1
+            )
+            kt = ts[int(np.argmin(d))]
+            x, y = ((a0 + b0 * kt) + (a1 + b1 * kt)) / 2
+            vin, vout = (float(b0[0]), float(b0[1])), (float(b1[0]), float(b1[1]))
+            out.append(Event(int(kt), float(x), float(y), vin, vout, "gap"))
+            continue
+        if k0 is not None and len(before) >= 2:
+            p = track[k0]
+            out.append(Event(k0, p.x, p.y, _velocity(track, before), None, "end"))
+        if k1 is not None and len(after) >= 2:
+            p = track[k1]
+            out.append(Event(k1, p.x, p.y, None, _velocity(track, after), "start"))
+    return out
+
+
+def events(track: list[Point | None], fps: float) -> list[Event]:
+    """Every corner with at least two seen points on each side, and the
+    gap, start and end events, in time order."""
+    reach = max(2, round(SIDE_S * fps))
+    out = gaps(track, fps)
+    for k in corners(track, fps):
+        before = _side(track, k, -1, reach)
+        after = _side(track, k, 1, reach)
+        if len(before) < 2 or len(after) < 2:
+            continue
+        p = track[k]
+        out.append(
+            Event(
+                k,
+                p.x,
+                p.y,
+                _velocity(track, sorted([k, *before])),
+                _velocity(track, sorted([k, *after])),
+            )
+        )
+    return sorted(out, key=lambda e: e.k)

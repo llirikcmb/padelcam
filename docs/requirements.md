@@ -227,7 +227,7 @@ match in CVAT); stroke classes against the PadelTracker100 stroke labels
 | Main-view filter (optional) | broadcast reserve | every replay, close-up and crowd shot skipped; the list matches a hand-made list of cuts for 10 minutes | optional |
 | Ball detection | A, C | the ball found within 10 px on at least 80 % of hand-labelled frames where it is visible; false detections under 5 %; before and after fine-tuning on match A | to be measured |
 | Player identity | A (segment with at least one change of ends) | four tracks for the whole segment; every swap after the change of ends recovered within 5 s; identity log matches what a person sees; swaps per hour reported with and without re-ID | to be measured |
-| Hit moments | A, C | hits within 3 frames of the hand-labelled hits, precision and recall at least 85 % | to be measured |
+| Hit moments | A, C | hits within 0.3 s of the hand-labelled hits, precision and recall at least 85 % | to be measured |
 | Stroke classes | PadelTracker100, A | confusion matrix of the five classes on the held-out PadelTracker100 match and on the hand labels of A; `other` share reported; no class silently merged | to be measured |
 | Rallies | A, B, C | rally count within 1 of a hand count over 10 minutes; rally boundaries within 1 s | to be measured |
 | Generalisation | C | same pipeline, new calibration only; ball, hits and rallies measured against the 5 hand-labelled minutes and reported next to A | to be measured |

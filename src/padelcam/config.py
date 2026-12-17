@@ -157,6 +157,14 @@ class BallConfig(BaseModel):
     half: bool = True
 
 
+class HitsConfig(BaseModel):
+    """Hits (padelcam.hits)."""
+
+    pose_weights: str = "models/yolo11s-pose.pt"
+    # made by `padelcam hits-train`: a picture-only model and one with sound
+    model: str = "models/hits.pkl"
+
+
 class Settings(BaseModel):
     """Processing settings; `configs/settings.json` overrides the defaults."""
 
@@ -165,6 +173,7 @@ class Settings(BaseModel):
     tracker: TrackerConfig = TrackerConfig()
     players: PlayersConfig = PlayersConfig()
     ball: BallConfig = BallConfig()
+    hits: HitsConfig = HitsConfig()
 
 
 def load_settings(path: Path | str | None) -> Settings:

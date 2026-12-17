@@ -52,10 +52,24 @@ players: ## stage 2: players, positions and the debug video for that stretch
 	  --positions data/positions/$(MATCH)_$(START).jsonl \
 	  --debug-write data/debug/$(MATCH)_$(START).mp4 --video data/samples/$(MATCH).mp4
 
+# the recordings are fetched without sound; scripts/get_samples.sh can add it
+AUDIO_match_a = --audio data/samples/match_a.audio.m4a
+AUDIO_match_c = --audio data/samples/match_c.audio.m4a
+AUDIO_match_d = --audio data/samples/match_d.audio.m4a
+hit-candidates: ## stage 3: ball path breaks, hitter, pose and sound for that stretch (GPU)
+	@mkdir -p data/hits
+	uv run padelcam hit-candidates data/ball/$(MATCH)_$(START)_ct.jsonl \
+	  --tracks data/tracks/$(MATCH)_$(START).jsonl --court configs/court_$(MATCH).json \
+	  --positions data/positions/$(MATCH)_$(START).jsonl $(AUDIO_$(MATCH)) \
+	  --out data/hits/$(MATCH)_$(START).jsonl
+
+hits: ## stage 3b: the hits of that stretch (needs models/hits.pkl from `padelcam hits-train`)
+	uv run padelcam hits data/hits/$(MATCH)_$(START).jsonl --out data/hits/$(MATCH)_$(START).csv
+
 test: ## run the test suite
 	uv run pytest -q
 
 lint: ## ruff check and format check
 	uv run ruff check . && uv run ruff format --check .
 
-.PHONY: help samples labels probe calibrate fit drift track ball cuts players test lint
+.PHONY: help samples labels probe calibrate fit drift track ball cuts players hit-candidates hits test lint

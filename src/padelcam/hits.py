@@ -1,0 +1,730 @@
+"""Hits: which breaks in the ball's path are a racket meeting the ball.
+
+Every event of padelcam.ball.events (and every hit inferred where the
+ball came back from a player it was not seen at) gets a hitter and a
+feature vector; gradient-boosted trees give each event its log-odds of
+being a hit; a chain decoder then picks the hits under the rules of the
+game.
+
+The hitter is the player whose box (widened by half its height) holds
+the ball; if several do, the one with the smallest box, the furthest
+from the camera: the near players' tall boxes cover much of the far
+court in the image, while a ball inside a far player's small box is
+almost always at that player. Where players of both halves are at the
+ball, the pose decides: the one whose wrist is nearest it.
+
+Features are scale-free, so that near and far players, and cameras at
+other heights, look alike: speeds in box heights per second, positions
+relative to the box, directions as shares. A pre-serve bounce is a ball
+dropped straight down and caught on the way up (vertical both ways); the
+serve that follows sends it sideways or at an angle. The pose model's
+wrists say whether a hand is at the ball and whether the arm swings; the
+player positions say whether the four stand as for a serve (the server
+behind their service line, the partner at the net, the receivers deep).
+Where the track starts or ends
+there is a velocity on one side only; the features of the other side
+are zero and a flag says so.
+
+The decoder: hits are at least MIN_GAP_S apart; a pause of RALLY_GAP_S
+without a hit ends the rally. Within a rally the pairs take turns (the
+ball crosses the net between them); a pair twice in a row is allowed at
+a price, as the hitter's half is sometimes misread. Opening a rally has
+a price too, lower when the players stand as for a serve: balls knocked
+about between points come one or two at a time, rallies come in chains.
+Each event is worth its log-odds minus a bias; the chain with the
+largest total wins.
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+import math
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from padelcam.ball.events import Event
+from padelcam.ball.track import BallPoint
+from padelcam.serves import MATE_DEPTH_M, NET_Y, RECEIVER_DEPTH_M, SERVER_DEPTH_M
+
+REACH = 0.5  # box heights around a box that still count as at the player
+MIN_GAP_S = 0.4
+RALLY_GAP_S = 2.5
+DRIBBLE_S = 1.2  # a pre-serve bounce this long before
+VERTICAL = 0.3  # |vx| / |v| at most, for a vertical bounce
+SLOPE_S = 0.25  # window for approach / recede rates
+WRISTS = (9, 10)  # COCO key points: left and right wrist
+FORMATION_S = 0.6
+SWING_S = 0.1  # the pose is read this long before and after the event too
+STEPS = (-1, 0, 1)
+SHOULDERS = (5, 6)  # COCO: left and right shoulder, same order as WRISTS
+KEY_CONF = 0.3
+BACK_S = 1.0  # how far back a ball that reappears is followed
+BACK_POINTS = 6  # seen points after it reappears, for the arc
+
+FEATURES = [
+    "rel_y",  # ball height in the box: 0 head, 1 feet
+    "rel_x",  # sideways from the box centre, box heights
+    "log_box",  # box height, px (log): how far the player is
+    "horiz_in",  # |vx| / |v| before
+    "horiz_out",  # and after
+    "log_speed_in",  # box heights per second (log)
+    "log_speed_out",
+    "log_ratio",  # speed out / in (log)
+    "cos",  # cosine between the velocities
+    "turn",  # |v_out - v_in| / max(|v_in|, |v_out|)
+    "away_out",  # after: share of the motion away from the hitter's side
+    "towards_in",  # before: share coming at the hitter's side
+    "approach",  # distance to the box centre, box heights / s, before
+    "recede",  # and after
+    "dribble",  # 1 if a vertical bounce at the same player came shortly before
+    "pause",  # seconds since the previous event (capped)
+    "wrist",  # nearest wrist to the ball, box heights (capped); 2 if unknown
+    "wrist_seen",  # 1 if the pose found the hitter's wrists
+    "swing",  # racket wrist's top speed around the event, box heights / s (log)
+    "swing_peak",  # top speed over the median speed (log): a sudden swing
+    "arm_up",  # racket wrist above its shoulder, box heights
+    "arm_out",  # racket wrist from its shoulder, box heights
+    "no_in",  # 1 if the track starts here (no velocity before)
+    "no_out",  # 1 if it ends here
+    "in_gap",  # 1 if the event is inside a gap in the track
+    "unseen",  # 1 if inferred: the ball came back from a player it was not seen at
+    "depth",  # the hitter's distance from the net, metres
+    "formation",  # share of the last FORMATION_S the players stood as for a serve
+]
+
+
+@dataclass
+class Player:
+    name: str
+    box: tuple[float, float, float, float]
+    near: bool  # on the camera's half
+    xy: tuple[float, float] = (0.0, 0.0)  # court metres
+
+
+@dataclass
+class Candidate:
+    event: Event
+    frame: int  # video frame
+    t: float
+    hitter: Player | None
+    features: dict[str, float] = field(default_factory=dict)
+    options: list[Player] = field(default_factory=list)  # everyone at the ball
+    pose: dict = field(default_factory=dict)  # name -> step -> (key points, box height)
+
+
+def load_positions(path: Path | str) -> dict[int, list[Player]]:
+    """`padelcam players --positions` output: video frame -> players."""
+    out: dict[int, list[Player]] = {}
+    with open(path) as f:
+        for line in f:
+            r = json.loads(line)
+            if "players" not in r:
+                continue
+            out[r["frame"]] = [
+                Player(name, tuple(p["box"]), p["xy_m"][1] > NET_Y, tuple(p["xy_m"]))
+                for name, p in r["players"].items()
+            ]
+    return out
+
+
+def at_ball(players: Iterable[Player], x: float, y: float) -> list[Player]:
+    """Players whose box, widened by REACH box heights, holds the ball;
+    smallest box (furthest from the camera) first."""
+    out = []
+    for p in players:
+        x1, y1, x2, y2 = p.box
+        m = REACH * (y2 - y1)
+        if x1 - m <= x <= x2 + m and y1 - m <= y <= y2 + m:
+            out.append(p)
+    return sorted(out, key=lambda p: p.box[3] - p.box[1])
+
+
+def hitter(players: Iterable[Player], x: float, y: float) -> Player | None:
+    """The player at the ball (see the module text), or None."""
+    near = at_ball(players, x, y)
+    return near[0] if near else None
+
+
+# features from the ball's velocities, zero where a side is missing
+_MOTION = (
+    "horiz_in",
+    "horiz_out",
+    "log_speed_in",
+    "log_speed_out",
+    "log_ratio",
+    "cos",
+    "turn",
+    "away_out",
+    "towards_in",
+)
+
+
+def _horiz(v: np.ndarray) -> float:
+    return float(abs(v[0]) / (np.linalg.norm(v) + 1e-9))
+
+
+def _vertical(e: Event) -> bool:
+    """Dropped straight down and caught on the way up."""
+    return (
+        e.v_in is not None
+        and e.v_out is not None
+        and _horiz(np.asarray(e.v_in)) <= VERTICAL
+        and _horiz(np.asarray(e.v_out)) <= VERTICAL
+    )
+
+
+def _rate(track, k, step, box, fps) -> float:
+    """Change of the ball's distance to the box centre, box heights per
+    second, over SLOPE_S on one side of k (0 if too few points)."""
+    x1, y1, x2, y2 = box
+    h = y2 - y1
+    cx, cy = (x1 + x2) / 2, y1 + 0.35 * h
+    reach = max(2, round(SLOPE_S * fps))
+    ks = [
+        j
+        for j in range(k, k + step * (reach + 1), step)
+        if 0 <= j < len(track) and track[j] is not None and track[j].kind == "seen"
+    ]
+    if len(ks) < 2:
+        return 0.0
+    d = [math.hypot(track[j].x - cx, track[j].y - cy) / h for j in ks]
+    return float(np.polyfit(np.asarray(ks, float), d, 1)[0] * fps)
+
+
+def serving(players: Iterable[Player], name: str) -> bool:
+    """The players stand as the rules have them for a serve by `name`:
+    the server behind their service line, the partner at the net, the
+    receivers deep on the other half (those in view)."""
+    players = list(players)
+    me = next((p for p in players if p.name == name), None)
+    if me is None or abs(me.xy[1] - NET_Y) < SERVER_DEPTH_M:
+        return False
+    mates = [p for p in players if p.near == me.near and p.name != name]
+    rcv = [p for p in players if p.near != me.near]
+    return (
+        bool(rcv)
+        and all(abs(p.xy[1] - NET_Y) <= MATE_DEPTH_M for p in mates)
+        and all(abs(p.xy[1] - NET_Y) >= RECEIVER_DEPTH_M for p in rcv)
+    )
+
+
+def unseen(
+    evs: list[Event],
+    track: list[BallPoint | None],
+    frames: list[int],
+    positions: dict[int, list[Player]],
+    fps: float,
+) -> list[Event]:
+    """Hits nobody saw: a ball that reappears after a gap is followed back
+    along its arc (a quadratic through its first seen points) into the
+    gap; where that arc passes closest to a player, relative to the
+    player's size, within REACH, the player probably hit it."""
+    out = []
+    back = round(BACK_S * fps)
+    for e in evs:
+        if e.kind != "start":
+            continue
+        ks = [
+            j
+            for j in range(e.k, min(len(track), e.k + back))
+            if track[j] is not None and track[j].kind == "seen"
+        ][:BACK_POINTS]
+        if len(ks) < 4:
+            continue
+        t = np.asarray(ks, float) - e.k
+        c = np.polyfit(t, np.array([(track[j].x, track[j].y) for j in ks]), 2)
+        best = None
+        for j in range(e.k - 1, max(-1, e.k - back), -1):
+            if track[j] is not None and track[j].kind == "seen":
+                break  # back at the ball we saw: not a hidden hit
+            x, y = (np.polyval(c[:, i], j - e.k) for i in range(2))
+            for pl in positions.get(frames[j], []):
+                x1, y1, x2, y2 = pl.box
+                h = y2 - y1
+                dx = max(x1 - x, 0.0, x - x2)
+                dy = max(y1 - y, 0.0, y - y2)
+                d = math.hypot(dx, dy) / h
+                if d <= REACH and (best is None or d < best[0]):
+                    best = (d, j, float(x), float(y))
+        if best is None:
+            continue
+        _, j, x, y = best
+        v = 2 * c[0] * (j - e.k) + c[1]
+        out.append(Event(j, x, y, None, (float(v[0]), float(v[1])), "unseen"))
+    return out
+
+
+def _formation(positions, frames, k, name, fps) -> float:
+    ks = range(max(0, k - round(FORMATION_S * fps)), k + 1)
+    return float(np.mean([serving(positions.get(frames[j], []), name) for j in ks]))
+
+
+def candidates(
+    evs: list[Event],
+    track: list[BallPoint | None],
+    frames: list[int],
+    times: list[float],
+    positions: dict[int, list[Player]],
+    fps: float,
+) -> list[Candidate]:
+    """Events with their hitter and features (pose features left unknown;
+    see add_pose)."""
+    evs = sorted([*evs, *unseen(evs, track, frames, positions, fps)], key=lambda e: e.k)
+    out = []
+    for e in evs:
+        opts = at_ball(positions.get(frames[e.k], []), e.x, e.y)
+        out.append(
+            Candidate(
+                e, frames[e.k], times[e.k], opts[0] if opts else None, options=opts
+            )
+        )
+    features(out, track, frames, positions, fps)
+    return out
+
+
+def features(
+    out: list[Candidate],
+    track: list[BallPoint | None],
+    frames: list[int],
+    positions: dict[int, list[Player]],
+    fps: float,
+) -> None:
+    """(Re)compute every candidate's features for its current hitter."""
+    for i, c in enumerate(out):
+        e, hb = c.event, c.hitter
+        if hb is None:
+            h, rel_x, rel_y, sign = 200.0, 0.0, 0.5, 0.0
+        else:
+            x1, y1, x2, y2 = hb.box
+            h = max(y2 - y1, 1.0)
+            rel_x, rel_y = (e.x - (x1 + x2) / 2) / h, (e.y - y1) / h
+            sign = -1.0 if hb.near else 1.0  # away from the hitter, in image y
+        prev = [o for o in out[:i] if c.t - o.t <= DRIBBLE_S]
+        dribble = any(
+            o.hitter is not None
+            and hb is not None
+            and o.hitter.name == hb.name
+            and _vertical(o.event)
+            for o in prev
+        )
+        f = {
+            "rel_y": rel_y,
+            "rel_x": abs(rel_x),
+            "log_box": math.log(h),
+            "approach": 0.0 if hb is None else _rate(track, e.k, -1, hb.box, fps),
+            "recede": 0.0 if hb is None else _rate(track, e.k, 1, hb.box, fps),
+            "dribble": float(dribble),
+            "pause": min(3.0, c.t - out[i - 1].t) if i else 3.0,
+            "no_in": float(e.v_in is None),
+            "no_out": float(e.v_out is None),
+            "in_gap": float(e.kind == "gap"),
+            "unseen": float(e.kind == "unseen"),
+            "depth": 0.0 if hb is None else abs(hb.xy[1] - NET_Y),
+            "formation": 0.0
+            if hb is None
+            else _formation(positions, frames, e.k, hb.name, fps),
+        }
+        f.update(dict.fromkeys(_MOTION, 0.0))
+        if e.v_in is not None:
+            vin = np.asarray(e.v_in)
+            s_in = np.linalg.norm(vin) * fps / h
+            f["horiz_in"] = _horiz(vin)
+            f["log_speed_in"] = math.log(s_in + 0.1)
+            f["towards_in"] = float(-sign * vin[1] / (np.linalg.norm(vin) + 1e-9))
+        if e.v_out is not None:
+            vout = np.asarray(e.v_out)
+            s_out = np.linalg.norm(vout) * fps / h
+            f["horiz_out"] = _horiz(vout)
+            f["log_speed_out"] = math.log(s_out + 0.1)
+            f["away_out"] = float(sign * vout[1] / (np.linalg.norm(vout) + 1e-9))
+        if e.v_in is not None and e.v_out is not None:
+            n_in, n_out = np.linalg.norm(vin), np.linalg.norm(vout)
+            f["log_ratio"] = math.log((s_out + 0.1) / (s_in + 0.1))
+            f["cos"] = float(vin @ vout / (n_in * n_out + 1e-9))
+            f["turn"] = float(np.linalg.norm(vout - vin) / (max(n_in, n_out) + 1e-9))
+        f.update(_pose_features(c))
+        c.features = f
+
+
+def _crop_pose(model, im, box):
+    """COCO key points (x, y, confidence; frame pixels) of the player in
+    `box`, or None."""
+    import cv2
+
+    H, W = im.shape[:2]
+    x1, y1, x2, y2 = box
+    h = y2 - y1
+    pad = 0.6 * h
+    cx0, cy0 = max(0, int(x1 - pad)), max(0, int(y1 - pad))
+    cx1, cy1 = min(W, int(x2 + pad)), min(H, int(y2 + 0.2 * h))
+    crop = im[cy0:cy1, cx0:cx1]
+    if crop.size == 0 or h <= 0:
+        return None
+    s = 256.0 / h
+    crop = cv2.resize(crop, None, fx=s, fy=s)
+    r = model.predict(crop, imgsz=max(crop.shape[:2]) // 32 * 32 + 32, verbose=False)[0]
+    if r.keypoints is None or len(r.boxes) == 0:
+        return None
+    boxes = r.boxes.xyxy.cpu().numpy() / s + [cx0, cy0, cx0, cy0]
+    iou = [_iou(bx, box) for bx in boxes]
+    j = int(np.argmax(iou))
+    if iou[j] < 0.3:
+        return None
+    kp = r.keypoints.data.cpu().numpy()[j].copy()
+    kp[:, 0] = kp[:, 0] / s + cx0
+    kp[:, 1] = kp[:, 1] / s + cy0
+    return kp
+
+
+_POSE = (
+    "wrist",
+    "wrist_seen",
+    "swing",
+    "swing_peak",
+    "arm_up",
+    "arm_out",
+)
+
+
+def _racket(kp, x, y) -> int | None:
+    """Index into WRISTS of the wrist nearest the ball, or None."""
+    seen = [i for i, w in enumerate(WRISTS) if kp[w, 2] >= KEY_CONF]
+    if not seen:
+        return None
+    return min(
+        seen, key=lambda i: math.hypot(kp[WRISTS[i], 0] - x, kp[WRISTS[i], 1] - y)
+    )
+
+
+def _pose_features(c: Candidate) -> dict[str, float]:
+    f = dict.fromkeys(_POSE, 0.0)
+    f["wrist"] = 2.0
+    steps = c.pose.get(c.hitter.name) if c.hitter is not None else None
+    if not steps or 0 not in steps:
+        return f
+    kp, h = steps[0]
+    i = _racket(kp, c.event.x, c.event.y)
+    if i is None:
+        return f
+    w, sh = WRISTS[i], SHOULDERS[i]
+    f["wrist"] = min(math.hypot(kp[w, 0] - c.event.x, kp[w, 1] - c.event.y) / h, 2.0)
+    f["wrist_seen"] = 1.0
+    if kp[sh, 2] >= KEY_CONF:
+        f["arm_up"] = float((kp[sh, 1] - kp[w, 1]) / h)
+        f["arm_out"] = float(math.hypot(kp[w, 0] - kp[sh, 0], kp[w, 1] - kp[sh, 1]) / h)
+    order = sorted(steps)
+    speeds = []  # (mid step, box heights per second)
+    for a, b in itertools.pairwise(order):
+        (ka, ha), (kb, hb) = steps[a], steps[b]
+        if ka[w, 2] >= KEY_CONF and kb[w, 2] >= KEY_CONF:
+            d = math.hypot(kb[w, 0] - ka[w, 0], kb[w, 1] - ka[w, 1]) / ((ha + hb) / 2)
+            speeds.append(((a + b) / 2, d / ((b - a) * SWING_S)))
+    if speeds:
+        v = np.array([s for _, s in speeds])
+        f["swing"] = math.log(v.max() + 0.1)
+        f["swing_peak"] = math.log(v.max() + 0.1) - math.log(np.median(v) + 0.1)
+    return f
+
+
+SEEK_FRAMES = 1500  # further ahead than this, seeking beats decoding through
+
+
+def _frames(video: Path | str, wanted: list[int]):
+    """(frame, image) for the wanted frames, in order, read straight
+    through (a seek costs about as much as decoding a hundred frames)."""
+    import cv2
+
+    cap = cv2.VideoCapture(str(video))
+    pos = None
+    for f in wanted:
+        if pos is None or f < pos or f - pos > SEEK_FRAMES:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, f)
+            pos = f
+        while pos < f and cap.grab():
+            pos += 1
+        ok, im = cap.read()
+        pos += 1
+        if ok:
+            yield f, im
+    cap.release()
+
+
+def add_pose(
+    cands: list[Candidate],
+    video: Path | str,
+    model_path: Path | str,
+    track: list[BallPoint | None],
+    frames: list[int],
+    positions: dict[int, list[Player]],
+    fps: float,
+) -> None:
+    """Pose each hitter on a crop scaled so the player is about 256 px
+    tall, at the event and SWING_S before and after it: a
+    stroke is a fast swing of the arm; a ball pushed back to a partner
+    between points is not. Where players of both halves are at the ball
+    (a near player's box covers the far court), every one of them is
+    posed, and the hitter is the one whose wrist is nearest the ball.
+    Then every candidate's features are computed again."""
+    from ultralytics import YOLO
+
+    step = max(1, round(SWING_S * fps))
+    jobs: dict[int, list[tuple[Candidate, Player, int, tuple]]] = {}
+    for c in cands:
+        if c.hitter is None:
+            continue
+        both = len({p.near for p in c.options}) == 2
+        for pl in c.options if both else [c.hitter]:
+            for s_ in STEPS:
+                k = min(max(c.event.k + s_ * step, 0), len(frames) - 1)
+                box = next(
+                    (p.box for p in positions.get(frames[k], []) if p.name == pl.name),
+                    pl.box,
+                )
+                jobs.setdefault(frames[k], []).append((c, pl, s_, box))
+    if not jobs:
+        return
+    model = YOLO(str(model_path))
+    for frame, im in _frames(video, sorted(jobs)):
+        for c, pl, s_, box in jobs[frame]:
+            kp = _crop_pose(model, im, box)
+            if kp is not None:
+                c.pose.setdefault(pl.name, {})[s_] = (kp, box[3] - box[1])
+    for c in cands:
+        if c.hitter is None or len({p.near for p in c.options}) < 2:
+            continue
+        best = None
+        for pl in c.options:
+            got = c.pose.get(pl.name, {}).get(0)
+            if got is None:
+                continue
+            kp, h = got
+            i = _racket(kp, c.event.x, c.event.y)
+            if i is None:
+                continue
+            d = (
+                math.hypot(kp[WRISTS[i], 0] - c.event.x, kp[WRISTS[i], 1] - c.event.y)
+                / h
+            )
+            if best is None or d < best[0]:
+                best = (d, pl)
+        if best is not None and best[1] is not c.hitter:
+            c.hitter = best[1]
+    features(cands, track, frames, positions, fps)
+
+
+def _iou(a, b) -> float:
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    ua = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / ua if ua > 0 else 0.0
+
+
+@dataclass
+class Decoder:
+    """Prices of the chain decoder, in log-odds."""
+
+    bias: float = -2.5  # an event is worth its log-odds minus this
+    serve_start: float = 1.0  # opening a rally with the players set for a serve
+    other_start: float = 3.0  # opening it any other way
+    same_side: float = 2.0  # the same pair twice in a row within a rally
+
+
+class Model:
+    """Gradient-boosted trees on a fixed list of features, and the
+    decoder's prices that go with them."""
+
+    def __init__(self, features: list[str], est, decoder: Decoder):
+        self.features = list(features)
+        self.est = est
+        self.decoder = decoder
+
+    @classmethod
+    def fit(
+        cls, X: np.ndarray, y: np.ndarray, features: list[str], decoder: Decoder
+    ) -> Model:
+        from sklearn.ensemble import HistGradientBoostingClassifier
+
+        est = HistGradientBoostingClassifier(
+            max_depth=3,
+            learning_rate=0.05,
+            max_iter=200,
+            l2_regularization=1.0,
+            min_samples_leaf=20,
+            random_state=0,
+        ).fit(X, y)
+        return cls(features, est, decoder)
+
+    def log_odds(self, X: np.ndarray) -> np.ndarray:
+        p = np.clip(self.est.predict_proba(X)[:, 1], 1e-4, 1 - 1e-4)
+        return np.log(p / (1 - p))
+
+
+def save_models(path: Path | str, models: dict[str, Model]) -> None:
+    """Models by name ("video", "audio") into one file."""
+    import pickle
+
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "wb") as f:
+        pickle.dump({k: (m.features, m.est, m.decoder) for k, m in models.items()}, f)
+
+
+def load_models(path: Path | str) -> dict[str, Model]:
+    import pickle
+
+    with open(path, "rb") as f:  # our own file, made by `padelcam hits-train`
+        d = pickle.load(f)
+    return {k: Model(*v) for k, v in d.items()}
+
+
+def matrix(cands: list[Candidate], names: list[str] | None = None) -> np.ndarray:
+    names = FEATURES if names is None else names
+    return np.array([[c.features[f] for f in names] for c in cands], float).reshape(
+        -1, len(names)
+    )
+
+
+def decode(
+    cands: list[Candidate], log_odds: np.ndarray, d: Decoder | None = None
+) -> list[Candidate]:
+    """The chain of hits with the largest total price (see the module
+    text): MIN_GAP_S apart; within a rally a pair hitting twice in a row
+    pays `same_side`; a hit more than RALLY_GAP_S after the one before
+    opens a rally and pays a start price."""
+    d = d or Decoder()
+    idx = [i for i in np.argsort([c.t for c in cands]) if cands[i].hitter is not None]
+    # an event below this could never pay its way, even inside a rally
+    idx = [i for i in idx if log_odds[i] - d.bias > -1.0]
+    t = np.array([cands[i].t for i in idx])
+    best = np.zeros(len(idx))
+    prev = np.full(len(idx), -1)
+    closed = 0.0  # best chain that ended over RALLY_GAP_S ago (or nothing)
+    closed_at, lo = -1, 0
+    for a, i in enumerate(idx):
+        c = cands[i]
+        while lo < a and t[a] - t[lo] > RALLY_GAP_S:
+            if best[lo] > closed:
+                closed, closed_at = best[lo], lo
+            lo += 1
+        gain = float(log_odds[i]) - d.bias
+        start = (
+            d.serve_start if c.features.get("formation", 0.0) > 0.5 else d.other_start
+        )
+        best[a], prev[a] = closed + gain - start, closed_at if closed > 0 else -1
+        for b in range(lo, a):
+            if t[a] - t[b] < MIN_GAP_S:
+                continue
+            v = best[b] + gain
+            if cands[idx[b]].hitter.near == c.hitter.near:
+                v -= d.same_side
+            if v > best[a]:
+                best[a], prev[a] = v, b
+    if not idx or best.max() <= 0:
+        return []
+    a = int(np.argmax(best))
+    out = []
+    while a >= 0:
+        out.append(cands[idx[a]])
+        a = int(prev[a])
+    return out[::-1]
+
+
+TOL_S = 0.3  # a reported hit this close to a hand-labelled one is right
+TARGET_S = 0.2  # for training: the candidate nearest a labelled hit, this close
+
+
+def load_labels(path: Path | str) -> tuple[list[float], list[tuple[float, float]]]:
+    """tools/hit_labeler.py output: hit times, and (first hit, end) of
+    each rally the labels close."""
+    import csv
+
+    hits_t, spans, first = [], [], None
+    with open(path) as f:
+        for r in csv.DictReader(f):
+            t = float(r["t"])
+            if r["kind"] == "hit":
+                hits_t.append(t)
+                first = t if first is None else first
+            elif first is not None:
+                spans.append((first, t))
+                first = None
+    return sorted(hits_t), spans
+
+
+def targets(
+    cands: list[Candidate], hit_times: list[float], tol: float = TARGET_S
+) -> np.ndarray:
+    """1 for the candidate nearest each labelled hit (within tol), else 0."""
+    y = np.zeros(len(cands))
+    t = np.array([c.t for c in cands])
+    for h in hit_times:
+        if len(t):
+            i = int(np.argmin(np.abs(t - h)))
+            if abs(t[i] - h) <= tol:
+                y[i] = 1
+    return y
+
+
+def score(
+    chosen: list[Candidate], hit_times: list[float], tol: float = TOL_S
+) -> tuple[int, int, int]:
+    """(right, reported, labelled): each labelled hit matches one report."""
+    used: set[float] = set()
+    right = 0
+    for c in chosen:
+        m = [h for h in hit_times if abs(h - c.t) <= tol and h not in used]
+        if m:
+            used.add(min(m, key=lambda h: abs(h - c.t)))
+            right += 1
+    return right, len(chosen), len(hit_times)
+
+
+def save(path: Path | str, header: dict, cands: list[Candidate]) -> None:
+    """Candidates with their hitter and features, one JSON line each."""
+    with open(path, "w") as f:
+        f.write(json.dumps({"header": header}) + "\n")
+        for c in cands:
+            e, hb = c.event, c.hitter
+            row = {
+                "frame": c.frame,
+                "t": round(c.t, 3),
+                "k": e.k,
+                "kind": e.kind,
+                "xy": [round(e.x, 1), round(e.y, 1)],
+                "hitter": None
+                if hb is None
+                else {
+                    "name": hb.name,
+                    "near": hb.near,
+                    "box": [round(v) for v in hb.box],
+                },
+                "features": {k: round(v, 4) for k, v in c.features.items()},
+            }
+            f.write(json.dumps(row) + "\n")
+
+
+def load(path: Path | str) -> tuple[dict, list[Candidate]]:
+    header, out = {}, []
+    with open(path) as f:
+        for line in f:
+            r = json.loads(line)
+            if "header" in r:
+                header = r["header"]
+                continue
+            h = r["hitter"]
+            out.append(
+                Candidate(
+                    Event(r["k"], *r["xy"], None, None, r["kind"]),
+                    r["frame"],
+                    r["t"],
+                    None
+                    if h is None
+                    else Player(h["name"], tuple(h["box"]), h["near"]),
+                    r["features"],
+                )
+            )
+    return header, out

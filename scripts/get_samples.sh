@@ -23,9 +23,11 @@
 # Championships 2024 final broadcast (replays and close-ups, 2 h), for the
 # optional main-view filter.
 #
-# Video only (no audio), H.264 when YouTube offers it, so OpenCV decodes it
-# with the stock FFmpeg. Needs yt-dlp: `uv tool install yt-dlp` or any
-# recent version on PATH. A file that is already complete is skipped.
+# Video only, H.264 when YouTube offers it, so OpenCV decodes it with the
+# stock FFmpeg; the sound of the matches hits are measured on goes to a
+# separate <name>.audio.m4a (the hit model can use the click of the ball).
+# Needs yt-dlp: `uv tool install yt-dlp` or any recent version on PATH. A
+# file that is already complete is skipped.
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -53,11 +55,27 @@ get() {
         -o "$out" "https://www.youtube.com/watch?v=$id"
 }
 
+get_audio() {
+    name=$1
+    id=$2
+    out="$DEST/$name.audio.m4a"
+    if [ -f "$out" ] && [ ! -f "$out.part" ]; then
+        echo "skip  $out"
+        return
+    fi
+    echo "get   $name sound (youtube $id)"
+    $YTDLP --no-warnings --no-playlist -f "bestaudio[ext=m4a]" \
+        -o "$out" "https://www.youtube.com/watch?v=$id"
+}
+
 get match_a CkVep4rP2dI
 get match_b Qg4o87Yvw8M
 get match_c sW1huGNKY8U
 get match_c2 afAFDLU3v9s
 get match_d Jy5_QcwCf8U
+get_audio match_a CkVep4rP2dI
+get_audio match_c sW1huGNKY8U
+get_audio match_d Jy5_QcwCf8U
 if [ "${EXTRA:-0}" = "1" ]; then
     get extra_scimx2 vBysqImXIGM
     get extra_fip2024_broadcast cYE-wOiUwpA

@@ -106,6 +106,49 @@ def main(argv: list[str] | None = None) -> int:
         help="`padelcam track` output: drop balls carried by a player",
     )
 
+    p_hc = sub.add_parser(
+        "hit-candidates",
+        help="stage 3: where the ball's path breaks, who is at it, pose and sound (GPU)",
+    )
+    p_hc.add_argument("ball", type=Path, help="output of `padelcam ball`")
+    p_hc.add_argument(
+        "--tracks", type=Path, required=True, help="`padelcam track` output"
+    )
+    p_hc.add_argument("--court", type=Path, required=True, help="court_<match>.json")
+    p_hc.add_argument(
+        "--positions",
+        type=Path,
+        required=True,
+        help="`padelcam players --positions` output",
+    )
+    p_hc.add_argument("--out", type=Path, required=True, help="candidates .jsonl")
+    p_hc.add_argument(
+        "--video", type=Path, help="the recording (default: the ball file's)"
+    )
+    p_hc.add_argument("--audio", type=Path, help="its sound, if not in the video file")
+    p_hc.add_argument("--no-audio", action="store_true", help="picture only")
+    p_hc.add_argument("--settings", type=Path, default=Path("configs/settings.json"))
+
+    p_ht = sub.add_parser(
+        "hits-train", help="train the hit model on hand-labelled hits"
+    )
+    p_ht.add_argument(
+        "plan", type=Path, help='.json: [{"candidates": ..., "labels": ...}, ...]'
+    )
+    p_ht.add_argument("--out", type=Path, required=True, help="model file")
+
+    p_hits = sub.add_parser("hits", help="stage 3b: the hits, from the candidates")
+    p_hits.add_argument(
+        "candidates", type=Path, help="output of `padelcam hit-candidates`"
+    )
+    p_hits.add_argument("--out", type=Path, help="hits .csv")
+    p_hits.add_argument("--model", type=Path, help="override the settings' model")
+    p_hits.add_argument("--no-audio", action="store_true", help="ignore the sound")
+    p_hits.add_argument(
+        "--labels", type=Path, help="hit_labeler .csv: score against it"
+    )
+    p_hits.add_argument("--settings", type=Path, default=Path("configs/settings.json"))
+
     p_cuts = sub.add_parser(
         "cuts", help="find edit cuts (jumps in time) in a recording"
     )
@@ -157,6 +200,12 @@ def main(argv: list[str] | None = None) -> int:
         return _ball_eval(args)
     if args.command == "cuts":
         return _cuts(args)
+    if args.command == "hit-candidates":
+        return _hit_candidates(args)
+    if args.command == "hits-train":
+        return _hits_train(args)
+    if args.command == "hits":
+        return _hits(args)
     if args.command == "players":
         return _players(args)
     return 2
@@ -469,6 +518,132 @@ def _ball_eval(args) -> int:
         print(
             f"  {name:22s} found {s.found:4d}/{s.visible:<4d} {100 * s.found_rate:5.1f} %"
             f"   false {s.false:4d}/{s.reported:<4d} {100 * s.false_rate:5.1f} %"
+        )
+    return 0
+
+
+def _hit_candidates(args) -> int:
+    import numpy as np
+
+    from padelcam import audio, hits
+    from padelcam.ball.detect import read_candidates
+    from padelcam.ball.events import events
+    from padelcam.ball.reject import rejector
+    from padelcam.ball.track import ball_track
+
+    settings = config.load_settings(args.settings)
+    t0 = time.perf_counter()
+    header, rows = read_candidates(args.ball)
+    fps = header["fps"]
+    vid = args.video or Path(header["video"])
+    frames = [r[0] for r in rows]
+    times = [r[1] for r in rows]
+    track = ball_track(
+        [r[2] for r in rows], fps, rejector(fps, args.court, args.tracks, frames)
+    )
+    positions = hits.load_positions(args.positions)
+    cands = hits.candidates(events(track, fps), track, frames, times, positions, fps)
+    t1 = time.perf_counter()
+    hits.add_pose(cands, vid, settings.hits.pose_weights, track, frames, positions, fps)
+    t2 = time.perf_counter()
+    out_header = {"ball": str(args.ball), "video": str(vid), "fps": fps, "audio": None}
+    sound = None
+    if not args.no_audio and times:
+        span = times[-1] - times[0] + 1.0
+        sound = audio.load(args.audio or vid, times[0], span)
+    if sound is not None:
+        o = audio.onsets(sound, start_s=times[0])
+        ts = np.array([c.t for c in cands])
+        lag = audio.delay(o, ts)
+        for c, row in zip(cands, audio.features(o, ts, lag), strict=True):
+            c.features.update(zip(audio.FEATURES, map(float, row), strict=True))
+        out_header["audio"] = {"source": str(args.audio or vid), "delay_s": lag}
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    hits.save(args.out, out_header, cands)
+    print(
+        f"{len(cands)} candidates, {sum(c.hitter is not None for c in cands)} at a player; "
+        f"path {t1 - t0:.0f} s, pose {t2 - t1:.0f} s, "
+        + (f"sound {lag:+.2f} s late" if sound is not None else "no sound")
+        + f" -> {args.out}"
+    )
+    return 0
+
+
+def _hits_train(args) -> int:
+    import json
+
+    import numpy as np
+
+    from padelcam import audio, hits
+
+    plan = json.loads(args.plan.read_text())
+    sets = []
+    for s in plan:
+        _, cands = hits.load(s["candidates"])
+        hit_t, _ = hits.load_labels(s["labels"])
+        sets.append((cands, hits.targets(cands, hit_t)))
+    names = {"video": hits.FEATURES, "audio": hits.FEATURES + audio.FEATURES}
+    decoders = {
+        "video": hits.Decoder(bias=-2.5),
+        "audio": hits.Decoder(bias=-2.75),
+    }
+    models = {}
+    for kind, feats in names.items():
+        use = [(c, y) for c, y in sets if c and all(f in c[0].features for f in feats)]
+        if not use:
+            print(f"{kind}: no candidates with these features, skipped")
+            continue
+        X = np.vstack([hits.matrix(c, feats) for c, _ in use])
+        y = np.concatenate([y for _, y in use])
+        models[kind] = hits.Model.fit(X, y, feats, decoders[kind])
+        print(f"{kind}: {len(use)} windows, {int(y.sum())} hits of {len(y)} candidates")
+    hits.save_models(args.out, models)
+    print(f"model -> {args.out}")
+    return 0
+
+
+def _hits(args) -> int:
+    import csv
+
+    from padelcam import hits
+
+    settings = config.load_settings(args.settings)
+    header, cands = hits.load(args.candidates)
+    models = hits.load_models(args.model or settings.hits.model)
+    kind = (
+        "audio"
+        if header.get("audio") and not args.no_audio and "audio" in models
+        else "video"
+    )
+    m = models[kind]
+    chosen = hits.decode(cands, m.log_odds(hits.matrix(cands, m.features)), m.decoder)
+    print(
+        f"{len(chosen)} hits ({'picture and sound' if kind == 'audio' else 'picture only'})"
+    )
+    if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        with open(args.out, "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["frame", "t", "player", "half", "x", "y"])
+            for c in chosen:
+                w.writerow(
+                    [
+                        c.frame,
+                        f"{c.t:.3f}",
+                        c.hitter.name,
+                        "near" if c.hitter.near else "far",
+                        round(c.event.x),
+                        round(c.event.y),
+                    ]
+                )
+        print(f"  -> {args.out}")
+    if args.labels:
+        hit_t, _ = hits.load_labels(args.labels)
+        right, reported, labelled = hits.score(chosen, hit_t)
+        print(
+            f"  vs {args.labels}, within {hits.TOL_S} s: recall {right}/{labelled} "
+            f"{100 * right / max(labelled, 1):.1f} %, precision {right}/{reported} "
+            f"{100 * right / max(reported, 1):.1f} %"
         )
     return 0
 

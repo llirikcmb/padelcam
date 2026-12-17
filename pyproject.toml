@@ -12,6 +12,7 @@ dependencies = [
     "numpy>=2",
     "opencv-python>=4.10",
     "pydantic>=2.14.4",
+    "scikit-learn>=1.10.0",
     "scipy>=1.14",
     "supervision>=0.32.3",
     "ultralytics>=8.4.220",
