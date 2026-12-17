@@ -44,3 +44,16 @@ def test_a_faint_ball_seen_through_the_side_glass_is_not_ours():
     assert flight.faint_and_near(cam, ours) is False  # far down our court
     theirs.mass = [15.0] * 6
     assert flight.faint_and_near(cam, theirs) is False
+
+
+def test_a_see_through_blob_near_the_camera_is_a_reflection():
+    cam = Camera.from_court(synthetic())
+    near = thrown(cam, (5.0, 17.0, 1.0), (0.0, -3.0, 1.0), n=8)
+    far = thrown(cam, (3.0, 3.0, 1.0), (0.0, 2.0, 1.0), n=8)
+    near.contrast = far.contrast = [40.0] * 8
+    assert flight.ghost(cam, near) is True
+    assert flight.ghost(cam, far) is False  # too small out there to tell
+    near.contrast = [170.0] * 8
+    assert flight.ghost(cam, near) is False
+    near.contrast = [float("nan")] * 8  # written before contrast existed
+    assert flight.ghost(cam, near) is False

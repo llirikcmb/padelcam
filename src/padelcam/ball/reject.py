@@ -21,7 +21,8 @@ def rejector(
     """A test for padelcam.ball.track.ball_track's `reject`, from what is
     at hand: with the court calibration, balls of other courts (a 3D
     flight outside our walls, or too faint for as near as they would have
-    to be); with the players' tracks (`padelcam track` output; frames maps
+    to be) and reflections in the glass (see-through where our ball would
+    be near); with the players' tracks (`padelcam track` output; frames maps
     the tracker's frame indices to video frames), balls carried by a
     player. None if neither is given."""
     tests: list[Callable[[Tracklet], bool]] = []
@@ -29,6 +30,7 @@ def rejector(
         cam = Camera.from_court(config.load(court))
         tests.append(lambda t: flight.outside(cam, t, fps) is True)
         tests.append(lambda t: flight.faint_and_near(cam, t))
+        tests.append(lambda t: flight.ghost(cam, t))
     if tracks is not None:
         if frames is None:
             raise ValueError("tracks need the video frame of each tracker frame")

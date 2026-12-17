@@ -20,6 +20,13 @@ second test looks at brightness instead: where a line of sight stays in
 our court for only a few metres (through the side glass near the
 camera), our ball would be close and show large and bright; a faint
 blob there is a ball further away, beyond the glass (faint_and_near).
+
+A third test (ghost) catches reflections in the glass the camera films
+through. Wherever our ball would have to be near enough to cover a few
+pixels, it is opaque and stands out from the floor, glass or roof behind
+it by well over a hundred grey levels; a reflection is see-through and
+stands out by a few dozen (padelcam.ball.contrast). Real near balls on
+matches A and C stand out by 150 or more.
 """
 
 from __future__ import annotations
@@ -46,6 +53,9 @@ DEPTHS_M = (3.0, 6.0, 10.0, 15.0, 22.0, 32.0)  # starting guesses
 FAINT_MASS = 9.0
 NEAR_M = 8.0
 CEILING_M = 10.0
+BALL_M = 0.065  # padel ball diameter
+NEAR_PX = 5.0  # our ball would look at least this wide: contrast is reliable
+SOLID_CONTRAST = 100.0  # grey levels; real near balls on A and C >= 150
 
 
 def _basis(t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -136,3 +146,15 @@ def faint_and_near(cam: Camera, tr: Tracklet) -> bool:
     if not tr.mass or np.median(tr.mass) >= FAINT_MASS:
         return False
     return bool(np.median(cam.reach(np.asarray(tr.xy), CEILING_M)) < NEAR_M)
+
+
+def ghost(cam: Camera, tr: Tracklet) -> bool:
+    """True if the tracklet is see-through where our ball would be near
+    and large: a reflection in the glass, not a ball."""
+    c = np.asarray(tr.contrast, float)
+    known = ~np.isnan(c)
+    if known.sum() < 3:
+        return False
+    xy = np.asarray(tr.xy)[known]
+    least = cam.f * BALL_M / np.maximum(cam.reach(xy, CEILING_M), 1e-3)
+    return bool(np.median(least) >= NEAR_PX and np.median(c[known]) < SOLID_CONTRAST)

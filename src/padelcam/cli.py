@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import math
 import sys
 import time
 from pathlib import Path
@@ -343,6 +344,7 @@ def _track(args) -> int:
 def _ball(args) -> int:
     import json
 
+    from padelcam.ball.contrast import OFFSETS_S, Buffer
     from padelcam.ball.detect import BallDetector
 
     settings = config.load_settings(args.settings)
@@ -353,6 +355,7 @@ def _ball(args) -> int:
     step = max(1, round(info.fps / settings.processing_fps))
     end = None if args.duration is None else args.start + args.duration
     stamps: list[tuple[int, float]] = []
+    buf = Buffer(info.fps / step)
 
     def images():
         for fr in video.frames(args.video, step=step, start_s=args.start, end_s=end):
@@ -369,17 +372,33 @@ def _ball(args) -> int:
             "fps": info.fps / step,
             "weights": str(weights),
             "threshold": cfg.threshold,
+            "contrast_offsets_s": list(OFFSETS_S),
         }
         f.write(json.dumps({"header": header}) + "\n")
-        for k, cands in enumerate(det.detect(images())):
-            index, t_s = stamps[k]
-            n += 1
-            seen += bool(cands)
-            row = [
-                [round(c.x, 1), round(c.y, 1), round(c.score, 2), round(c.peak, 3)]
-                for c in cands
-            ]
-            f.write(json.dumps({"frame": index, "t": round(t_s, 3), "c": row}) + "\n")
+
+        def write(done):
+            nonlocal n, seen
+            for k, cands, contrast in done:
+                index, t_s = stamps[k]
+                n += 1
+                seen += bool(cands)
+                row = [
+                    [
+                        round(c.x, 1),
+                        round(c.y, 1),
+                        round(c.score, 2),
+                        round(c.peak, 3),
+                        None if math.isnan(v) else round(v),
+                    ]
+                    for c, v in zip(cands, contrast, strict=True)
+                ]
+                r = {"frame": index, "t": round(t_s, 3), "c": row}
+                f.write(json.dumps(r) + "\n")
+
+        for k, cands in enumerate(det.detect(buf.tap(images()))):
+            buf.push(k, [(c.x, c.y, c) for c in cands])
+            write((k, [c for *_, c in row], v) for k, row, v in buf.ready())
+        write((k, [c for *_, c in row], v) for k, row, v in buf.flush())
     wall = time.perf_counter() - t0
     print(
         f"{n} frames at {info.fps / step:.0f} fps in {wall:.0f} s "

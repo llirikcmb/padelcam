@@ -51,6 +51,7 @@ class Tracklet:
     xy: list[tuple[float, float]] = field(default_factory=list)
     peak: list[float] = field(default_factory=list)
     mass: list[float] = field(default_factory=list)  # heatmap blob sums
+    contrast: list[float] = field(default_factory=list)  # NaN where unknown
 
     @property
     def first(self) -> int:
@@ -92,7 +93,7 @@ class BallPoint:
 def tracklets(
     cands: list[list[tuple[float, float, float, float]]], fps: float
 ) -> list[Tracklet]:
-    """cands[i]: (x, y, score, peak) of frame i."""
+    """cands[i]: (x, y, score, peak[, contrast]) of frame i."""
     max_gap = max(1, round(MAX_GAP_S * fps))
     first_step = FIRST_STEP_PX * 25.0 / fps
     alive: list[Tracklet] = []
@@ -116,25 +117,32 @@ def tracklets(
                     if len(tr.frames) < 2
                     else (GATE_PX + GATE_SPEED * v) * k
                 )
-                for b, (x, y, _, _) in enumerate(cs):
+                for b, (x, y, *_) in enumerate(cs):
                     d = float(np.hypot(x - px, y - py))
                     if d <= gate:
                         cost[a, b] = d
             rows, cols = linear_sum_assignment(cost)
             for a, b in zip(rows, cols, strict=True):
                 if cost[a, b] < 1e9:
-                    x, y, m, p = cs[b]
+                    x, y, m, p = cs[b][:4]
                     alive[a].frames.append(i)
                     alive[a].xy.append((x, y))
                     alive[a].peak.append(p)
                     alive[a].mass.append(m)
+                    alive[a].contrast.append(_contrast(cs[b]))
                     taken.add(b)
-        for b, (x, y, m, p) in enumerate(cs):
+        for b, c in enumerate(cs):
             if b not in taken:
-                alive.append(Tracklet(nid, [i], [(x, y)], [p], [m]))
+                x, y, m, p = c[:4]
+                alive.append(Tracklet(nid, [i], [(x, y)], [p], [m], [_contrast(c)]))
                 nid += 1
     done.extend(alive)
     return sorted(done, key=lambda t: (t.first, t.id))
+
+
+def _contrast(c: tuple) -> float:
+    """The candidate's contrast (padelcam.ball.contrast), NaN if not given."""
+    return float(c[4]) if len(c) > 4 and c[4] is not None else float("nan")
 
 
 def _eligible(t: Tracklet) -> bool:

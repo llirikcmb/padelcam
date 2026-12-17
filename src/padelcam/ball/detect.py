@@ -142,7 +142,8 @@ def _tee_shape(images: Iterable[np.ndarray], fn):
 
 def read_candidates(path) -> tuple[dict, list[tuple[int, float, list[tuple]]]]:
     """Output of `padelcam ball`: header and (frame, t, [(x, y, score,
-    peak)]) per processed frame."""
+    peak, contrast)]) per processed frame; contrast (None where unknown)
+    is missing in files written before it was added."""
     import json
 
     with open(path) as f:
