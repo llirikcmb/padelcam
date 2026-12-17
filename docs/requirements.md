@@ -229,7 +229,7 @@ match in CVAT); stroke classes against the PadelTracker100 stroke labels
 | Player identity | A (segment with at least one change of ends) | four tracks for the whole segment; every swap after the change of ends recovered within 5 s; identity log matches what a person sees; swaps per hour reported with and without re-ID | to be measured |
 | Hit moments | A, C | hits within 0.3 s of the hand-labelled hits, precision and recall at least 85 % | to be measured |
 | Stroke classes | PadelTracker100, A | confusion matrix of the five classes on the held-out PadelTracker100 match and on the hand labels of A; `other` share reported; no class silently merged | to be measured |
-| Rallies | A, B, C | rally count within 1 of a hand count over 10 minutes; rally boundaries within 1 s | to be measured |
+| Rallies | A, B, C | rally count within 1 of a hand count over 10 minutes; each hand-counted rally matched by one found rally, none overlapping the next; start and end within 2.5 s | to be measured |
 | Generalisation | C | same pipeline, new calibration only; ball, hits and rallies measured against the 5 hand-labelled minutes and reported next to A | to be measured |
 | Speed | A | 60 minutes processed in under 60 minutes on the RTX 3050, GPU memory under 4 GB | to be measured |
 

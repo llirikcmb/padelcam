@@ -66,10 +66,21 @@ hit-candidates: ## stage 3: ball path breaks, hitter, pose and sound for that st
 hits: ## stage 3b: the hits of that stretch (needs models/hits.pkl from `padelcam hits-train`)
 	uv run padelcam hits data/hits/$(MATCH)_$(START).jsonl --out data/hits/$(MATCH)_$(START).csv
 
+poses: ## stage 4: every player's pose four times a second through that stretch (GPU)
+	@mkdir -p data/poses
+	uv run padelcam poses data/positions/$(MATCH)_$(START).jsonl --video data/samples/$(MATCH).mp4 \
+	  --out data/poses/$(MATCH)_$(START).npz
+
+rallies: ## stage 4b: rallies and their hits (needs models/inplay.pkl from `padelcam rallies-train`)
+	uv run padelcam rallies data/hits/$(MATCH)_$(START).jsonl --poses data/poses/$(MATCH)_$(START).npz \
+	  --tracks data/tracks/$(MATCH)_$(START).jsonl --court configs/court_$(MATCH).json \
+	  --cuts data/cuts/$(MATCH)_$(START).json \
+	  --out data/rallies/$(MATCH)_$(START).csv --hits-out data/rallies/$(MATCH)_$(START)_hits.csv
+
 test: ## run the test suite
 	uv run pytest -q
 
 lint: ## ruff check and format check
 	uv run ruff check . && uv run ruff format --check .
 
-.PHONY: help samples labels probe calibrate fit drift track ball cuts players hit-candidates hits test lint
+.PHONY: help samples labels probe calibrate fit drift track ball cuts players hit-candidates hits poses rallies test lint

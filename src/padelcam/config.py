@@ -165,6 +165,15 @@ class HitsConfig(BaseModel):
     model: str = "models/hits.pkl"
 
 
+class RalliesConfig(BaseModel):
+    """Rallies (padelcam.rallies)."""
+
+    # pose samples this far apart; the in-play model is trained on one step
+    step_s: float = Field(default=0.25, gt=0)
+    # made by `padelcam rallies-train`
+    model: str = "models/inplay.pkl"
+
+
 class Settings(BaseModel):
     """Processing settings; `configs/settings.json` overrides the defaults."""
 
@@ -174,6 +183,7 @@ class Settings(BaseModel):
     players: PlayersConfig = PlayersConfig()
     ball: BallConfig = BallConfig()
     hits: HitsConfig = HitsConfig()
+    rallies: RalliesConfig = RalliesConfig()
 
 
 def load_settings(path: Path | str | None) -> Settings:

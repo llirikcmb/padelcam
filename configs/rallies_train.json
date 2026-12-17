@@ -1,0 +1,15 @@
+[
+ {
+  "poses": "data/poses/match_a_1200.npz",
+  "labels": "data/labels/hits_a_1200.csv"
+ },
+ {
+  "poses": "data/poses/match_a_1500.npz",
+  "labels": "data/labels/hits_a_1500.csv"
+ },
+ {
+  "poses": "data/poses/match_c_1200.npz",
+  "labels": "data/labels/hits_c_1200.csv",
+  "cuts": "data/cuts/match_c_1200.json"
+ }
+]

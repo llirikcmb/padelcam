@@ -149,6 +149,48 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_hits.add_argument("--settings", type=Path, default=Path("configs/settings.json"))
 
+    p_po = sub.add_parser(
+        "poses", help="stage 4: every player's pose a few times a second (GPU)"
+    )
+    p_po.add_argument(
+        "positions", type=Path, help="`padelcam players --positions` output"
+    )
+    p_po.add_argument("--video", type=Path, required=True, help="the recording")
+    p_po.add_argument("--out", type=Path, required=True, help="poses .npz")
+    p_po.add_argument("--settings", type=Path, default=Path("configs/settings.json"))
+
+    p_rt = sub.add_parser(
+        "rallies-train", help="train the in-play model on hand-labelled rallies"
+    )
+    p_rt.add_argument(
+        "plan",
+        type=Path,
+        help='.json: [{"poses": ..., "labels": ..., "cuts": optional}, ...]',
+    )
+    p_rt.add_argument("--out", type=Path, required=True, help="model file")
+
+    p_ra = sub.add_parser(
+        "rallies", help="stage 4b: the rallies and their hits, from hits and poses"
+    )
+    p_ra.add_argument(
+        "candidates", type=Path, help="output of `padelcam hit-candidates`"
+    )
+    p_ra.add_argument(
+        "--poses", type=Path, required=True, help="`padelcam poses` output"
+    )
+    p_ra.add_argument(
+        "--tracks", type=Path, required=True, help="`padelcam track` output"
+    )
+    p_ra.add_argument("--court", type=Path, required=True, help="court_<match>.json")
+    p_ra.add_argument(
+        "--cuts", type=Path, metavar="JSON", help="output of `padelcam cuts`"
+    )
+    p_ra.add_argument("--out", type=Path, help="rallies .csv")
+    p_ra.add_argument("--hits-out", type=Path, help="hits .csv, with their rally")
+    p_ra.add_argument("--no-audio", action="store_true", help="ignore the sound")
+    p_ra.add_argument("--labels", type=Path, help="hit_labeler .csv: score against it")
+    p_ra.add_argument("--settings", type=Path, default=Path("configs/settings.json"))
+
     p_cuts = sub.add_parser(
         "cuts", help="find edit cuts (jumps in time) in a recording"
     )
@@ -206,6 +248,12 @@ def main(argv: list[str] | None = None) -> int:
         return _hits_train(args)
     if args.command == "hits":
         return _hits(args)
+    if args.command == "poses":
+        return _poses(args)
+    if args.command == "rallies-train":
+        return _rallies_train(args)
+    if args.command == "rallies":
+        return _rallies(args)
     if args.command == "players":
         return _players(args)
     return 2
@@ -602,49 +650,194 @@ def _hits_train(args) -> int:
     return 0
 
 
-def _hits(args) -> int:
+def _decode_hits(cands, header, model_path, no_audio):
+    """The decoded hits and which model chose them ("audio" or "video")."""
+    from padelcam import hits
+
+    models = hits.load_models(model_path)
+    kind = (
+        "audio"
+        if header.get("audio") and not no_audio and "audio" in models
+        else "video"
+    )
+    m = models[kind]
+    return hits.decode(
+        cands, m.log_odds(hits.matrix(cands, m.features)), m.decoder
+    ), kind
+
+
+def _write_hits(path, chosen, rally_of=None) -> None:
     import csv
 
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(
+            ["frame", "t", "player", "half", "x", "y"]
+            + (["rally"] if rally_of is not None else [])
+        )
+        for c in chosen:
+            w.writerow(
+                [
+                    c.frame,
+                    f"{c.t:.3f}",
+                    c.hitter.name,
+                    "near" if c.hitter.near else "far",
+                    round(c.event.x),
+                    round(c.event.y),
+                ]
+                + ([rally_of[id(c)]] if rally_of is not None else [])
+            )
+
+
+def _hit_score(chosen, labels) -> str:
+    from padelcam import hits
+
+    hit_t, _ = hits.load_labels(labels)
+    right, reported, labelled = hits.score(chosen, hit_t)
+    return (
+        f"within {hits.TOL_S} s: recall {right}/{labelled} "
+        f"{100 * right / max(labelled, 1):.1f} %, precision {right}/{reported} "
+        f"{100 * right / max(reported, 1):.1f} %"
+    )
+
+
+def _hits(args) -> int:
     from padelcam import hits
 
     settings = config.load_settings(args.settings)
     header, cands = hits.load(args.candidates)
-    models = hits.load_models(args.model or settings.hits.model)
-    kind = (
-        "audio"
-        if header.get("audio") and not args.no_audio and "audio" in models
-        else "video"
+    chosen, kind = _decode_hits(
+        cands, header, args.model or settings.hits.model, args.no_audio
     )
-    m = models[kind]
-    chosen = hits.decode(cands, m.log_odds(hits.matrix(cands, m.features)), m.decoder)
     print(
         f"{len(chosen)} hits ({'picture and sound' if kind == 'audio' else 'picture only'})"
+    )
+    if args.out:
+        _write_hits(args.out, chosen)
+        print(f"  -> {args.out}")
+    if args.labels:
+        print(f"  vs {args.labels}, {_hit_score(chosen, args.labels)}")
+    return 0
+
+
+def _poses(args) -> int:
+    from padelcam import rallies
+
+    settings = config.load_settings(args.settings)
+    t0 = time.perf_counter()
+    p = rallies.poses(
+        args.positions, args.video, settings.hits.pose_weights, settings.rallies.step_s
+    )
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    p.save(args.out)
+    posed = float(np.isfinite(p.K[..., 0, 0]).mean()) if len(p.t) else 0.0
+    print(
+        f"{len(p.t)} samples every {p.step_s} s, {100 * posed:.0f} % of players posed, "
+        f"{time.perf_counter() - t0:.0f} s -> {args.out}"
+    )
+    return 0
+
+
+def _cut_times(path) -> list[float]:
+    import json
+
+    return json.loads(Path(path).read_text())["cuts"] if path else []
+
+
+def _rallies_train(args) -> int:
+    import json
+
+    from padelcam import rallies
+
+    plan = json.loads(args.plan.read_text())
+    Xs, ys, names, steps = [], [], None, set()
+    for s in plan:
+        p = rallies.Poses.load(s["poses"])
+        X, names = rallies.features(p, _cut_times(s.get("cuts")))
+        Xs.append(X)
+        ys.append(rallies.in_play(p.t, rallies.label_spans(s["labels"])))
+        steps.add(p.step_s)
+    if len(steps) != 1:
+        print(f"poses sampled at different steps: {sorted(steps)}", file=sys.stderr)
+        return 1
+    y = np.concatenate(ys)
+    m = rallies.Model.fit(np.vstack(Xs), y, names, steps.pop())
+    m.save(args.out)
+    print(
+        f"{len(plan)} stretches, {len(y)} samples, {100 * y.mean():.0f} % in play "
+        f"-> {args.out}"
+    )
+    return 0
+
+
+def _rallies(args) -> int:
+    import csv
+
+    from padelcam import hits, rallies
+    from padelcam.ball.detect import read_candidates
+    from padelcam.ball.reject import rejector
+    from padelcam.ball.track import ball_track
+
+    settings = config.load_settings(args.settings)
+    header, cands = hits.load(args.candidates)
+    chosen, kind = _decode_hits(cands, header, settings.hits.model, args.no_audio)
+    p = rallies.Poses.load(args.poses)
+    model = rallies.Model.load(settings.rallies.model)
+    if abs(model.step_s - p.step_s) > 1e-6:
+        print(
+            f"{args.poses} is sampled every {p.step_s} s, the model was trained "
+            f"on {model.step_s} s",
+            file=sys.stderr,
+        )
+        return 1
+    cuts = _cut_times(args.cuts)
+    X, names = rallies.features(p, cuts)
+    lo = model.log_odds(X[:, [names.index(n) for n in model.features]])
+
+    ball_header, rows = read_candidates(Path(header["ball"]))
+    fps = ball_header["fps"]
+    frames = [r[0] for r in rows]
+    track = ball_track(
+        [r[2] for r in rows], fps, rejector(fps, args.court, args.tracks, frames)
+    )
+    cfg = config.load(args.court)
+    hom, lens = cfg.homography(), cfg.lens_model()
+    stops = rallies.net_stops(
+        track, [r[1] for r in rows], lambda xy: hom.to_metres(lens.undistort(xy)), fps
+    )
+    found = rallies.assemble(chosen, p.t, lo, stops, cuts)
+    kept = [c for r in found for c in r.hits]
+    print(
+        f"{len(found)} rallies ({sum(r.end_by == 'net' for r in found)} end at the net), "
+        f"{len(kept)} of {len(chosen)} hits in them "
+        f"({'picture and sound' if kind == 'audio' else 'picture only'})"
     )
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         with open(args.out, "w", newline="") as f:
             w = csv.writer(f)
-            w.writerow(["frame", "t", "player", "half", "x", "y"])
-            for c in chosen:
-                w.writerow(
-                    [
-                        c.frame,
-                        f"{c.t:.3f}",
-                        c.hitter.name,
-                        "near" if c.hitter.near else "far",
-                        round(c.event.x),
-                        round(c.event.y),
-                    ]
-                )
+            w.writerow(["rally", "start", "end", "end_by", "hits"])
+            for i, r in enumerate(found, 1):
+                w.writerow([i, f"{r.start:.3f}", f"{r.end:.3f}", r.end_by, len(r.hits)])
         print(f"  -> {args.out}")
-    if args.labels:
-        hit_t, _ = hits.load_labels(args.labels)
-        right, reported, labelled = hits.score(chosen, hit_t)
-        print(
-            f"  vs {args.labels}, within {hits.TOL_S} s: recall {right}/{labelled} "
-            f"{100 * right / max(labelled, 1):.1f} %, precision {right}/{reported} "
-            f"{100 * right / max(reported, 1):.1f} %"
+    if args.hits_out:
+        _write_hits(
+            args.hits_out,
+            kept,
+            {id(c): i for i, r in enumerate(found, 1) for c in r.hits},
         )
+        print(f"  -> {args.hits_out}")
+    if args.labels and cands:
+        labelled = rallies.truth(args.labels, cands[0].t, cands[-1].t)
+        s = rallies.score(found, labelled)
+        print(
+            f"  vs {args.labels}: {s.found} rallies found, {s.labelled} labelled; "
+            f"of {s.judged + s.missed} wholly in the stretch {s.missed} missed, "
+            f"start within {rallies.END_TOL_S} s {s.start_ok}/{s.judged}, "
+            f"end {s.end_ok}/{s.judged}"
+        )
+        print(f"  hits in rallies, {_hit_score(kept, args.labels)}")
     return 0
 
 
