@@ -3,7 +3,7 @@
 the ball, and the moment each point is over.
 
     uv run tools/hit_labeler.py data/samples/match_a.mp4 data/labels/hits_a.csv \\
-        --start 1500 --duration 300 --ball data/ball/match_a_1500_ct.jsonl
+        --start 1500 --duration 300 --ball data/ball/match_a_1500.jsonl
 
 The window is 1280 px wide (--width to change) and can be resized by
 dragging its edge. The video plays slowly; pause near a hit, step to the frame of contact

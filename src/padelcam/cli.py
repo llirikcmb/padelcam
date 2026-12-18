@@ -179,10 +179,6 @@ def main(argv: list[str] | None = None) -> int:
         "--poses", type=Path, required=True, help="`padelcam poses` output"
     )
     p_ra.add_argument(
-        "--tracks", type=Path, required=True, help="`padelcam track` output"
-    )
-    p_ra.add_argument("--court", type=Path, required=True, help="court_<match>.json")
-    p_ra.add_argument(
         "--cuts", type=Path, metavar="JSON", help="output of `padelcam cuts`"
     )
     p_ra.add_argument("--out", type=Path, help="rallies .csv")
@@ -573,7 +569,7 @@ def _ball_eval(args) -> int:
 def _hit_candidates(args) -> int:
     import numpy as np
 
-    from padelcam import audio, hits
+    from padelcam import audio, hits, rallies
     from padelcam.ball.detect import read_candidates
     from padelcam.ball.events import events
     from padelcam.ball.reject import rejector
@@ -594,7 +590,24 @@ def _hit_candidates(args) -> int:
     t1 = time.perf_counter()
     hits.add_pose(cands, vid, settings.hits.pose_weights, track, frames, positions, fps)
     t2 = time.perf_counter()
-    out_header = {"ball": str(args.ball), "video": str(vid), "fps": fps, "audio": None}
+    # for `padelcam rallies`: how the ball leaves each hitter, and where
+    # it stops at the net
+    for c in cands:
+        if c.hitter is not None:
+            reach, rise = rallies.serve_flight(c, track, times)
+            c.features.update(serve_reach=reach, serve_rise=rise)
+    cfg = config.load(args.court)
+    hom, lens = cfg.homography(), cfg.lens_model()
+    stops = rallies.net_stops(
+        track, times, lambda xy: hom.to_metres(lens.undistort(xy)), fps
+    )
+    out_header = {
+        "ball": str(args.ball),
+        "video": str(vid),
+        "fps": fps,
+        "audio": None,
+        "net_stops": [round(x, 3) for x in stops],
+    }
     sound = None
     if not args.no_audio and times:
         span = times[-1] - times[0] + 1.0
@@ -775,9 +788,6 @@ def _rallies(args) -> int:
     import csv
 
     from padelcam import hits, rallies
-    from padelcam.ball.detect import read_candidates
-    from padelcam.ball.reject import rejector
-    from padelcam.ball.track import ball_track
 
     settings = config.load_settings(args.settings)
     header, cands = hits.load(args.candidates)
@@ -791,26 +801,18 @@ def _rallies(args) -> int:
             file=sys.stderr,
         )
         return 1
+    if "net_stops" not in header:
+        print(
+            f"{args.candidates} has no net stops: run `padelcam hit-candidates` again",
+            file=sys.stderr,
+        )
+        return 1
     cuts = _cut_times(args.cuts)
     X, names = rallies.features(p, cuts)
     lo = model.log_odds(X[:, [names.index(n) for n in model.features]])
-
-    ball_header, rows = read_candidates(Path(header["ball"]))
-    fps = ball_header["fps"]
-    frames = [r[0] for r in rows]
-    track = ball_track(
-        [r[2] for r in rows], fps, rejector(fps, args.court, args.tracks, frames)
-    )
-    cfg = config.load(args.court)
-    hom, lens = cfg.homography(), cfg.lens_model()
-    times = [r[1] for r in rows]
-    stops = rallies.net_stops(
-        track, times, lambda xy: hom.to_metres(lens.undistort(xy)), fps
-    )
+    stops = header["net_stops"]
     found = rallies.assemble(chosen, p.t, lo, stops, cuts)
-    found = rallies.lone_serves(
-        found, chosen, lambda c: rallies.serve_flight(c, track, times, p), stops, cuts
-    )
+    found = rallies.lone_serves(found, chosen, stops, cuts)
     kept = [c for r in found for c in r.hits]
     print(
         f"{len(found)} rallies ({sum(r.end_by == 'net' for r in found)} end at the net, "

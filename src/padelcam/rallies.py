@@ -410,53 +410,61 @@ def assemble(
     return out
 
 
-def serve_flight(c: Candidate, track, times, poses: Poses) -> bool:
-    """Whether the ball leaves `c`'s hitter like a served ball: `track`
-    is the ball track, `times` its seconds (see the module text)."""
+def serve_flight(c: Candidate, track, times) -> tuple[float, float]:
+    """How the ball leaves `c`'s hitter, in heights of the hitter's box:
+    its farthest point from the box centre SERVE_FROM_S to SERVE_TO_S
+    after the hit, and how far it rises above the elbows (from the pose
+    at the hit, else a third of the way down the box) on its unbroken
+    path. `track` is the ball track, `times` its seconds. -9 for a ball
+    not seen."""
     k0, t0 = c.event.k, times[c.event.k]
     x0, y0, x1, y1 = c.hitter.box
     h = y1 - y0
-    if not c.hitter.near:
-        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-        d = [
-            np.hypot(q.x - cx, q.y - cy)
-            for k in range(k0 + 1, len(track))
-            if t0 + SERVE_FROM_S < times[k] <= t0 + SERVE_TO_S
-            and (q := track[k]) is not None
-            and q.kind == "seen"
-        ]
-        return bool(d) and max(d) > SERVE_REACH * h
-    top, (px, py, pk) = None, (c.event.x, c.event.y, k0)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    reach, top, (px, py, pk) = -9.0, None, (c.event.x, c.event.y, k0)
+    broken = False
     for k in range(k0 + 1, len(track)):
         if times[k] > t0 + SERVE_TO_S:
             break
         q = track[k]
         if q is None or q.kind != "seen":
             continue
-        if np.hypot(q.x - px, q.y - py) > min(SERVE_STEP * (k - pk), SERVE_JUMP) * h:
-            break
-        top = q.y if top is None else min(top, q.y)
-        px, py, pk = q.x, q.y, k
+        if times[k] > t0 + SERVE_FROM_S:
+            reach = max(reach, float(np.hypot(q.x - cx, q.y - cy)) / h)
+        jump = np.hypot(q.x - px, q.y - py) > min(SERVE_STEP * (k - pk), SERVE_JUMP) * h
+        broken = broken or jump
+        if not broken:
+            top = q.y if top is None else min(top, q.y)
+            px, py, pk = q.x, q.y, k
     if top is None:
-        return False
-    j = int(np.argmin(np.abs(poses.t - t0)))
-    kp = poses.K[j, PLAYERS.index(c.hitter.name)]
-    elbows = kp[[L_ELBOW, R_ELBOW]]
+        return reach, -9.0
+    kp = c.pose.get(c.hitter.name, {}).get(0, (None,))[0]
+    elbows = np.zeros((0, 3)) if kp is None else kp[[L_ELBOW, R_ELBOW]]
     elbows = elbows[elbows[:, 2] > 0.3]
     ref = elbows[:, 1].mean() if len(elbows) else y0 + 0.3 * h
-    return (ref - top) > SERVE_RISE * h
+    return reach, float(ref - top) / h
+
+
+def served(c: Candidate) -> bool:
+    """Whether `c`'s ball flew off like a serve (see the module text):
+    by `serve_reach` and `serve_rise`, which `padelcam hit-candidates`
+    stores with the candidate's features."""
+    f = c.features
+    if c.hitter.near:
+        return f.get("serve_rise", -9.0) > SERVE_RISE
+    return f.get("serve_reach", -9.0) > SERVE_REACH
 
 
 def lone_serves(
     found: list[Rally],
     chosen: list[Candidate],
-    served,
     stops: list[float] = (),
     cuts: list[float] = (),
+    serve=served,
 ) -> list[Rally]:
     """`found` with a one-serve rally for each hit from the serve
     formation that no rally took, is not just before or in one, and
-    `served(c)` (the ball flies off like a serve)."""
+    `serve(c)` (the ball flies off like a serve)."""
     taken = {id(c) for r in found for c in r.hits}
     out = list(found)
     for c in chosen:
@@ -465,7 +473,7 @@ def lone_serves(
             or c.hitter is None
             or c.features.get("formation", 0.0) < 0.5
             or any(r.start - SERVE_CLEAR_S <= c.t <= r.end + 0.5 for r in out)
-            or not served(c)
+            or not serve(c)
         ):
             continue
         s = next((x for x in stops if c.t + 0.1 < x < c.t + RALLY_GAP_S), None)

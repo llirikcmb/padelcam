@@ -58,7 +58,7 @@ AUDIO_match_c = --audio data/samples/match_c.audio.m4a
 AUDIO_match_d = --audio data/samples/match_d.audio.m4a
 hit-candidates: ## stage 3: ball path breaks, hitter, pose and sound for that stretch (GPU)
 	@mkdir -p data/hits
-	uv run padelcam hit-candidates data/ball/$(MATCH)_$(START)_ct.jsonl \
+	uv run padelcam hit-candidates data/ball/$(MATCH)_$(START).jsonl \
 	  --tracks data/tracks/$(MATCH)_$(START).jsonl --court configs/court_$(MATCH).json \
 	  --positions data/positions/$(MATCH)_$(START).jsonl $(AUDIO_$(MATCH)) \
 	  --out data/hits/$(MATCH)_$(START).jsonl
@@ -73,7 +73,6 @@ poses: ## stage 4: every player's pose four times a second through that stretch 
 
 rallies: ## stage 4b: rallies and their hits (needs models/inplay.pkl from `padelcam rallies-train`)
 	uv run padelcam rallies data/hits/$(MATCH)_$(START).jsonl --poses data/poses/$(MATCH)_$(START).npz \
-	  --tracks data/tracks/$(MATCH)_$(START).jsonl --court configs/court_$(MATCH).json \
 	  --cuts data/cuts/$(MATCH)_$(START).json \
 	  --out data/rallies/$(MATCH)_$(START).csv --hits-out data/rallies/$(MATCH)_$(START)_hits.csv
 
