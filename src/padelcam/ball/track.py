@@ -46,6 +46,8 @@ CUT_COST = 1.0  # entering or leaving a tracklet in its middle
 
 @dataclass
 class Tracklet:
+    """A stretch of smooth flight: candidates linked frame to frame."""
+
     id: int
     frames: list[int] = field(default_factory=list)
     xy: list[tuple[float, float]] = field(default_factory=list)
@@ -84,16 +86,19 @@ class Tracklet:
 
 @dataclass
 class BallPoint:
+    """The ball in one frame of the track."""
+
     x: float
     y: float
-    kind: str  # "seen" or "filled"
-    tracklet: int
+    seen: bool  # True: the detector found it here; False: filled in across a gap
+    tracklet: int  # the tracklet it was seen on; -1 where filled in
 
 
 def tracklets(
     cands: list[list[tuple[float, float, float, float]]], fps: float
 ) -> list[Tracklet]:
-    """cands[i]: (x, y, score, peak[, contrast]) of frame i."""
+    """Link the candidates into tracklets (see the module text). cands[i]
+    holds (x, y, score, peak[, contrast]) of each candidate of frame i."""
     max_gap = max(1, round(MAX_GAP_S * fps))
     first_step = FIRST_STEP_PX * 25.0 / fps
     alive: list[Tracklet] = []
@@ -146,6 +151,7 @@ def _contrast(c: tuple) -> float:
 
 
 def _eligible(t: Tracklet) -> bool:
+    """Whether a tracklet can be the ball at all: long enough, moving, weighty."""
     return len(t.frames) >= MIN_POINTS and t.extent >= STILL_PX and t.weight > 0
 
 
@@ -154,13 +160,13 @@ def choose(tracks: list[Tracklet], n_frames: int) -> list[tuple[int, int] | None
     index) or None. Short, still and weightless tracklets are left out.
 
     A Viterbi pass over frames: being in a tracklet earns its point's
-    peak - PEAK_BIAS (at least a little; nothing in its own gaps); entering a tracklet after
-    its start or leaving it before its end costs CUT_COST each, so whole
-    tracklets are taken where they do not compete, and where two overlap
-    the ball goes to the stronger one frame by frame instead of the
-    longer one taking all (a ball of the next court lying in view through
-    a serve no longer hides the served ball). OVERLAP frames at either end
-    are free, since a hit frame may sit in both tracklets.
+    peak - PEAK_BIAS (at least a little; nothing in its own gaps);
+    entering a tracklet after its start or leaving it before its end costs
+    CUT_COST each, so whole tracklets are taken where they do not compete, and where two
+    overlap the ball goes to the stronger one frame by frame instead of the
+    longer one taking all (a ball of the next court lying in view through a
+    serve no longer hides the served ball). OVERLAP frames at either end are
+    free, since a hit frame may sit in both tracklets.
     """
     idx = [k for k, t in enumerate(tracks) if _eligible(t)]
     good = [tracks[k] for k in idx]
@@ -226,12 +232,14 @@ def ball_track(
         if c is not None:
             t = tracks[c[0]]
             x, y = t.xy[c[1]]
-            out[i] = BallPoint(x, y, "seen", t.id)
+            out[i] = BallPoint(x, y, True, t.id)
     _fill(out, round(MAX_FILL_S * fps))
     return out
 
 
 def _fill(out: list[BallPoint | None], max_fill: int) -> None:
+    """Fill in short gaps where the ball plainly flew straight through (see the module
+    text)."""
     seen = [i for i, p in enumerate(out) if p is not None]
     for k, (a, b) in enumerate(itertools.pairwise(seen)):
         if not 1 < b - a <= max_fill:
@@ -257,4 +265,4 @@ def _fill(out: list[BallPoint | None], max_fill: int) -> None:
             continue
         for i in range(a + 1, b):
             x, y = (np.polyval(coef[:, d], i - a) for d in (0, 1))
-            out[i] = BallPoint(float(x), float(y), "filled", -1)
+            out[i] = BallPoint(float(x), float(y), False, -1)

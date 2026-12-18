@@ -14,7 +14,7 @@ extrapolations come closest; where the track starts or ends, the event
 is the first or last seen point, with a velocity on one side only.
 
 The velocity on each side of an event is a straight-line fit over a few
-seen points (padelcam.ball.track's "seen" positions only, never filled
+seen points (padelcam.ball.track's seen positions only, never filled
 ones), short enough not to reach the next event and long enough to
 average out a pixel or two of jitter.
 """
@@ -27,6 +27,13 @@ import numpy as np
 
 from padelcam.ball.track import BallPoint as Point
 from padelcam.court import NET_Y
+
+# Event.kind, what found the event
+CORNER = "corner"  # the seen path bends: one smooth arc ends and the next begins
+GAP = "gap"  # the arcs either side of a gap in the track do not join
+START = "start"  # the first seen point after a gap too long (BRIDGE_S) or too
+# thinly seen on one side to join across
+END = "end"  # the last seen point before such a gap
 
 # the ball meets the net (net_stops): a break in its path this near the
 # net line, with every point after it for NET_SETTLE_S this near too (or none)
@@ -46,12 +53,14 @@ BRIDGE_S = 1.0  # a longer gap: the track ends and a new one starts
 
 @dataclass
 class Event:
+    """A break in the ball's path: where it is and how it moves either side."""
+
     k: int  # index into the track (processed frames)
     x: float
     y: float
     v_in: tuple[float, float] | None  # px per frame, before the event
     v_out: tuple[float, float] | None  # after it
-    kind: str = "corner"  # corner, gap, start or end
+    kind: str = CORNER  # what found it: CORNER, GAP, START, END (or hits.UNSEEN)
 
 
 def _runs(track: list[Point | None], fps: float) -> list[list[int]]:
@@ -59,7 +68,7 @@ def _runs(track: list[Point | None], fps: float) -> list[list[int]]:
     gap = max(1, round(MAX_GAP_S * fps))
     runs: list[list[int]] = []
     for k, p in enumerate(track):
-        if p is None or p.kind != "seen":
+        if p is None or not p.seen:
             continue
         if runs and k - runs[-1][-1] <= gap:
             runs[-1].append(k)
@@ -69,6 +78,8 @@ def _runs(track: list[Point | None], fps: float) -> list[list[int]]:
 
 
 def _fits(t: np.ndarray, p: np.ndarray) -> bool:
+    """Whether one smooth arc (a quadratic, a line for fewer than four points) runs
+    through the points."""
     deg = 2 if len(t) >= 4 else 1
     m = t.mean()
     c = np.polyfit(t - m, p, deg)
@@ -106,17 +117,21 @@ def corners(track: list[Point | None], fps: float) -> list[int]:
 
 
 def _side(track: list[Point | None], k: int, step: int, reach: int) -> list[int]:
+    """Seen points next to k, going `step` (-1 back, 1 forward), at most SIDE_POINTS and
+    `reach` frames."""
     out = []
     j = k + step
     while 0 <= j < len(track) and len(out) < SIDE_POINTS and abs(j - k) <= reach:
         p = track[j]
-        if p is not None and p.kind == "seen":
+        if p is not None and p.seen:
             out.append(j)
         j += step
     return out
 
 
 def _velocity(track: list[Point | None], ks: list[int]) -> tuple[float, float]:
+    """The ball's velocity (px per frame) from a straight-line fit through the seen
+    points ks."""
     t = np.asarray(ks, float)
     p = np.array([(track[j].x, track[j].y) for j in ks])
     v = np.polyfit(t, p, 1)[0]
@@ -124,7 +139,8 @@ def _velocity(track: list[Point | None], ks: list[int]) -> tuple[float, float]:
 
 
 def _seen(track: list[Point | None]) -> list[int]:
-    return [k for k, p in enumerate(track) if p is not None and p.kind == "seen"]
+    """Indices of the seen points of the track."""
+    return [k for k, p in enumerate(track) if p is not None and p.seen]
 
 
 def _line(track, ks):
@@ -163,14 +179,14 @@ def gaps(track: list[Point | None], fps: float) -> list[Event]:
             kt = ts[int(np.argmin(d))]
             x, y = ((a0 + b0 * kt) + (a1 + b1 * kt)) / 2
             vin, vout = (float(b0[0]), float(b0[1])), (float(b1[0]), float(b1[1]))
-            out.append(Event(int(kt), float(x), float(y), vin, vout, "gap"))
+            out.append(Event(int(kt), float(x), float(y), vin, vout, GAP))
             continue
         if k0 is not None and len(before) >= 2:
             p = track[k0]
-            out.append(Event(k0, p.x, p.y, _velocity(track, before), None, "end"))
+            out.append(Event(k0, p.x, p.y, _velocity(track, before), None, END))
         if k1 is not None and len(after) >= 2:
             p = track[k1]
-            out.append(Event(k1, p.x, p.y, None, _velocity(track, after), "start"))
+            out.append(Event(k1, p.x, p.y, None, _velocity(track, after), START))
     return out
 
 

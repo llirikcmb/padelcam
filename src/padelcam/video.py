@@ -17,6 +17,8 @@ import numpy as np
 
 @dataclass(frozen=True)
 class VideoInfo:
+    """Size, frame rate and length of a recording."""
+
     path: Path
     width: int
     height: int
@@ -30,12 +32,15 @@ class VideoInfo:
 
 @dataclass(frozen=True)
 class Frame:
+    """One decoded frame."""
+
     index: int  # frame number in the recording
     t_s: float  # seconds from the start of the recording
     image: np.ndarray  # BGR, full size
 
 
 def probe(path: Path | str) -> VideoInfo:
+    """Size, frame rate and length of a recording, without decoding it."""
     cap = cv2.VideoCapture(str(path))
     if not cap.isOpened():
         raise FileNotFoundError(f"cannot open video: {path}")

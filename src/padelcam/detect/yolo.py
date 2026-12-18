@@ -35,6 +35,8 @@ def _pick_device(wanted: str) -> str:
 
 
 class YoloDetector:
+    """The people detector: an Ultralytics YOLO model."""
+
     def __init__(self, cfg: DetectorConfig) -> None:
         self.cfg = cfg
         self.device = _pick_device(cfg.device)
@@ -72,6 +74,8 @@ class YoloDetector:
 
 
 class ByteTracker:
+    """The tracker: Ultralytics' ByteTrack."""
+
     def __init__(self, cfg: TrackerConfig, names: dict[int, str]) -> None:
         args = cfg.model_dump(exclude={"backend"})
         self._tracker = BYTETracker(SimpleNamespace(**args))

@@ -49,6 +49,8 @@ FEATURES = [
 
 @dataclass
 class Onsets:
+    """Onset strength through a stretch of sound, every HOP samples."""
+
     t: np.ndarray  # seconds of the recording
     strength: np.ndarray  # scaled spectral flux
 
@@ -83,6 +85,7 @@ def onsets(x: np.ndarray, rate: int = RATE, start_s: float = 0.0) -> Onsets:
 
 
 def _peaks(o: Onsets, times: np.ndarray, half_s: float) -> np.ndarray:
+    """The strongest onset within half_s of each of `times`."""
     dt = o.t[1] - o.t[0]
     half = max(0, round(half_s / dt))
     idx = np.clip(np.searchsorted(o.t, times), half, len(o.t) - half - 1)

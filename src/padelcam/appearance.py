@@ -32,6 +32,8 @@ MIN_PIXELS = 60  # fewer foreground pixels in a part: no descriptor
 
 
 def _part_hist(hsv: np.ndarray, fg: np.ndarray) -> np.ndarray | None:
+    """Hue-saturation histogram of the foreground pixels of one part of a box, or None
+    if too few."""
     h, s, v = hsv[..., 0][fg], hsv[..., 1][fg], hsv[..., 2][fg]
     if len(h) < MIN_PIXELS:
         return None
@@ -110,6 +112,7 @@ def encode(d: np.ndarray) -> list[int]:
 
 
 def decode(v: list[int]) -> np.ndarray:
+    """The descriptor back from its compact form (`encode`)."""
     d = np.asarray(v, np.float32) / 255
     for k in range(len(PARTS)):
         part = d[k * PART_DIM : (k + 1) * PART_DIM]

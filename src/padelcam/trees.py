@@ -8,6 +8,7 @@ import numpy as np
 
 
 def classifier():
+    """A fresh, untrained gradient-boosted classifier."""
     from sklearn.ensemble import HistGradientBoostingClassifier
 
     return HistGradientBoostingClassifier(

@@ -32,6 +32,8 @@ class LensModel(BaseModel):
 
 class CourtConfig(BaseModel):
     # Which recording the still came from and its frame size (width, height).
+    """One camera's calibration: clicked court points, lens model and the fit report."""
+
     source: str
     frame_size: tuple[int, int]
     # Named image points of court.KNOWN_POINTS, in *raw* pixels of the full
@@ -79,6 +81,8 @@ def save(cfg: CourtConfig, path: Path | str) -> None:
 
 
 class DetectorConfig(BaseModel):
+    """The people detector (YOLO)."""
+
     backend: str = "ultralytics"  # key in padelcam.detect.DETECTORS
     # yolo11s: the far players are 80 to 100 px tall and yolo11n loses them
     # about twice as often (measured on match A, docs/measurements.md).

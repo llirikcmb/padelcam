@@ -30,7 +30,9 @@ from padelcam.court import NET_Y
 from padelcam.players import Candidate
 
 SERVER_DEPTH_M = 6.3  # server at least this far from the net (service line 6.95)
-MATE_DEPTH_M = 4.5  # partner at most this far from the net (the receiver's partner stands nearer the service line)
+# the server's partner at most this far from the net (the receiver's
+# partner stands nearer the service line)
+MATE_DEPTH_M = 4.5
 RECEIVER_DEPTH_M = 5.5  # receivers at least this far from the net
 RECEIVER_GAP_M = 2.0  # the two receivers at least this far apart across
 SERVER_SPEED = 1.0  # m/s, server and partner nearly still ...
@@ -42,6 +44,8 @@ MIN_GAP_S = 3.0  # two formations closer than this: keep the later
 
 @dataclass
 class Serve:
+    """A serve and who stands where: server, mate and receivers, as track ids."""
+
     t: float
     frame: int  # index into the frame list
     near: bool  # the near pair serves
@@ -53,6 +57,8 @@ class Serve:
 
 
 def _formation(pos: dict[str, tuple[float, float]]) -> dict | None:
+    """The serve formation the players' positions (label -> court metres) are in, if
+    any: who serves, who is the mate, who receives left and right."""
     best = None
     for near_serves in (True, False):
         srv = [k for k, (_, y) in pos.items() if (y > NET_Y) == near_serves]

@@ -23,6 +23,7 @@ OTHER = (160, 160, 160)
 
 
 def draw_court(frame: np.ndarray, hom: Homography, lens: Lens) -> None:
+    """Draw the court lines through the lens onto the frame."""
     t = np.linspace(0, 1, 120)[:, None]
     for a, b in court.LINES.values():
         seg = np.array(a) + (np.array(b) - np.array(a)) * t
@@ -35,6 +36,7 @@ def draw_court(frame: np.ndarray, hom: Homography, lens: Lens) -> None:
 def draw_players(
     frame: np.ndarray, players: dict[str, Candidate], others: list
 ) -> None:
+    """Draw the players' boxes, feet and labels, and the other people's boxes."""
     for t in others:
         x1, y1, x2, y2 = t.xyxy
         cv2.rectangle(frame, (x1, y1), (x2, y2), OTHER, 1)
@@ -58,6 +60,7 @@ def draw_players(
 def draw_minimap(
     frame: np.ndarray, players: dict[str, Candidate], scale: float = 9.0
 ) -> None:
+    """Draw a top-down court with the players' positions in a corner of the frame."""
     img, to_px = court.minimap(scale=scale, margin=12)
     for label, c in players.items():
         cv2.circle(img, to_px(c.xy_m), 6, PLAYER.get(label, OTHER), -1)
@@ -76,6 +79,7 @@ def draw_minimap(
 
 
 def draw_hud(frame: np.ndarray, text: str) -> None:
+    """Write one line of text at the bottom left of the frame."""
     cv2.putText(
         frame,
         text,

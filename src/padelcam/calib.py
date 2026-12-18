@@ -10,10 +10,10 @@ homography together:
   vanish and stop hiding lines.
 - Features (`FEATURES`): the painted lines (both service lines, the centre
   line), the floor edges along the walls, where the blue turf meets the
-  glass or the wall base, and the bottom edge of the net. For each, the image is sampled along short
-  profiles across the predicted position: a white line is the brightest
-  run nearest the prediction, a wall edge the nearest strong step from
-  blue (inside) to not blue (outside).
+  glass or the wall base, and the bottom edge of the net. For each, the
+  image is sampled along short profiles across the predicted position: a
+  white line is the brightest run nearest the prediction, a wall edge the
+  nearest strong step from blue (inside) to not blue (outside).
 - Solve: least squares over k1, k2 (optionally the distortion centre) and
   the 8 free homography entries. The residual of a sample is its distance,
   in undistorted pixels, from the straight image of its court line, so
@@ -40,10 +40,16 @@ from padelcam import court, video
 from padelcam.court import Homography
 from padelcam.lens import Lens
 
+# Feature.kind
+LINE = "line"  # a painted white line, found as a white run across it
+EDGE = "edge"  # where the blue floor meets a wall or the net, found as a step
+
 
 @dataclass(frozen=True)
 class Feature:
-    kind: str  # "line": painted white line; "edge": floor meets the wall
+    """A court feature to look for: a straight piece of line or edge."""
+
+    kind: str  # LINE or EDGE
     a: tuple[float, float]  # segment in court metres
     b: tuple[float, float]
     inside: tuple[float, float] = (0.0, 0.0)  # unit vector into the court
@@ -52,26 +58,24 @@ class Feature:
 
 W, L = court.WIDTH_M, court.LENGTH_M
 FEATURES = {
-    "service_far": Feature(
-        "line", (0.0, court.SERVICE_FAR_Y), (W, court.SERVICE_FAR_Y)
-    ),
+    "service_far": Feature(LINE, (0.0, court.SERVICE_FAR_Y), (W, court.SERVICE_FAR_Y)),
     "service_near": Feature(
-        "line", (0.0, court.SERVICE_NEAR_Y), (W, court.SERVICE_NEAR_Y)
+        LINE, (0.0, court.SERVICE_NEAR_Y), (W, court.SERVICE_NEAR_Y)
     ),
     "centre": Feature(
-        "line", (W / 2, court.SERVICE_FAR_Y), (W / 2, court.SERVICE_NEAR_Y)
+        LINE, (W / 2, court.SERVICE_FAR_Y), (W / 2, court.SERVICE_NEAR_Y)
     ),
-    "wall_left": Feature("edge", (0.0, 0.0), (0.0, L), (1.0, 0.0), 0.5),
-    "wall_right": Feature("edge", (W, 0.0), (W, L), (-1.0, 0.0), 0.5),
-    "wall_far": Feature("edge", (0.0, 0.0), (W, 0.0), (0.0, 1.0), 0.5),
-    "wall_near": Feature("edge", (0.0, L), (W, L), (0.0, -1.0), 0.5),
+    "wall_left": Feature(EDGE, (0.0, 0.0), (0.0, L), (1.0, 0.0), 0.5),
+    "wall_right": Feature(EDGE, (W, 0.0), (W, L), (-1.0, 0.0), 0.5),
+    "wall_far": Feature(EDGE, (0.0, 0.0), (W, 0.0), (0.0, 1.0), 0.5),
+    "wall_near": Feature(EDGE, (0.0, L), (W, L), (0.0, -1.0), 0.5),
     # Where the net mesh meets the floor, seen from the camera's side: blue
     # turf in front, the dark mesh behind. The one direct measurement in
     # the middle of the court; without it the net's position is
     # interpolated through the lens model, which the lines leave loose
     # along the court (match A: 5 px, about 0.3 m, at the net). A net that
     # hangs a few centimetres above the floor shifts it by a pixel or two.
-    "net": Feature("edge", (0.0, court.NET_Y), (W, court.NET_Y), (0.0, 1.0), 0.5),
+    "net": Feature(EDGE, (0.0, court.NET_Y), (W, court.NET_Y), (0.0, 1.0), 0.5),
 }
 DEFAULT_FEATURES = list(FEATURES)
 
@@ -119,7 +123,7 @@ def _predict(feat: Feature, hom: Homography, lens: Lens, n: int):
     d = (b - a) / length
     t = np.linspace(TRIM_M, length - TRIM_M, n)[:, None]
     pts = a + t * d
-    if feat.kind == "line":
+    if feat.kind == LINE:
         dj = np.linalg.norm(pts[:, None, :] - JUNCTIONS[None], axis=2).min(axis=1)
         pts = pts[dj > TRIM_M]
     p = lens.distort(hom.to_pixels(pts))
@@ -127,7 +131,7 @@ def _predict(feat: Feature, hom: Homography, lens: Lens, n: int):
     tan = p2 - p
     nrm = np.stack([-tan[:, 1], tan[:, 0]], axis=1)
     nrm /= np.linalg.norm(nrm, axis=1, keepdims=True) + 1e-12
-    if feat.kind == "edge":
+    if feat.kind == EDGE:
         pin = lens.distort(hom.to_pixels(pts + 0.3 * np.array(feat.inside)))
         flip = np.sum(nrm * (pin - p), axis=1) > 0  # normal points inside: flip
         nrm[flip] *= -1
@@ -136,6 +140,8 @@ def _predict(feat: Feature, hom: Homography, lens: Lens, n: int):
 
 
 def _profiles(img: np.ndarray, p: np.ndarray, nrm: np.ndarray, half: int):
+    """Image values along the normal through each predicted point, `half` px either
+    side."""
     s = np.arange(-half, half + 1, dtype=np.float32)
     mx = (p[:, None, 0] + s[None, :] * nrm[:, None, 0]).astype(np.float32)
     my = (p[:, None, 1] + s[None, :] * nrm[:, None, 1]).astype(np.float32)
@@ -226,8 +232,8 @@ def sample(
         if inside.sum() < 5:
             continue
         p, nrm = p[inside], nrm[inside]
-        profs = _profiles(white if feat.kind == "line" else blue, p, nrm, half)
-        find = _find_line if feat.kind == "line" else _find_edge
+        profs = _profiles(white if feat.kind == LINE else blue, p, nrm, half)
+        find = _find_line if feat.kind == LINE else _find_edge
         for pi, ni, prof in zip(p, nrm, profs):
             off = find(prof, half)
             if off is not None:
@@ -239,6 +245,7 @@ def sample(
 
 
 def _court_lines(names: list[str]) -> np.ndarray:
+    """Each named feature's line in court metres, homogeneous."""
     out = []
     for n in names:
         f = FEATURES[n]
@@ -260,6 +267,9 @@ def residuals(s: Samples, hom: Homography, lens: Lens) -> np.ndarray:
 
 @dataclass
 class FitResult:
+    """The fitted homography and lens, the samples they were fitted to and a report per
+    feature."""
+
     hom: Homography
     lens: Lens
     samples: Samples
@@ -287,6 +297,7 @@ def report(s: Samples, hom: Homography, lens: Lens, inlier_px: float = 10.0):
 
 
 def _unpack(theta, frame_size, free_centre):
+    """Lens and homography from the solver's parameter vector."""
     w, h = frame_size
     k1, k2 = theta[0], theta[1]
     cx, cy = (w / 2 + theta[2], h / 2 + theta[3]) if free_centre else (w / 2, h / 2)
@@ -295,6 +306,7 @@ def _unpack(theta, frame_size, free_centre):
 
 
 def _solve(s: Samples, hom: Homography, lens: Lens, frame_size, fix_lens, free_centre):
+    """Least-squares fit of lens and homography to the samples, from the given start."""
     w, h = frame_size
     H0 = hom.H / hom.H[2, 2]
     theta0 = np.r_[lens.k1, lens.k2, lens.cx - w / 2, lens.cy - h / 2, H0.ravel()[:8]]

@@ -40,6 +40,9 @@ FREE, NONE, UNPLACEABLE, CARRIED, STILL = 1, 0, 2, 3, 4
 
 @dataclass(frozen=True)
 class Label:
+    """The hand label of one frame: the ball (x, y, vis) and, if the labeller marked
+    one, a second ball."""
+
     x: float | None
     y: float | None
     vis: int
@@ -71,6 +74,8 @@ def load_labels(path: Path) -> dict[int, Label]:
 
 @dataclass
 class Score:
+    """How well reported balls match the hand labels."""
+
     visible: int = 0  # vis 1 frames
     found: int = 0  # of those, a ball within the radius
     reported: int = 0  # balls reported on vis 0/1 frames
@@ -95,8 +100,9 @@ def score(
     labels: dict[int, Label],
     radius: float = RADIUS_PX,
 ) -> Score:
-    """points: frame -> reported ball (or None) for every labelled frame
-    that was processed; labelled frames missing from points are skipped."""
+    """Reported balls against the hand labels. `points`: frame -> reported
+    ball (or None) for every processed frame; labelled frames missing from
+    it are skipped."""
     s = Score(errors=[])
     for frame, lab in labels.items():
         if lab.vis == UNPLACEABLE or frame not in points:

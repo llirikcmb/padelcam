@@ -98,6 +98,8 @@ ROUNDS = 3
 
 @dataclass
 class Segment:
+    """A piece of one track that shows one person throughout."""
+
     id: int
     track: int
     roster_label: str
@@ -113,6 +115,7 @@ class Segment:
 
     @property
     def descs(self) -> list[np.ndarray]:
+        """The appearance descriptors of its clean boxes."""
         return [d for d in self.clean if d is not None]
 
     @property
@@ -122,6 +125,7 @@ class Segment:
 
     @property
     def evidence(self) -> float:
+        """How much its look counts: grows with its clean boxes, up to EVIDENCE_CAP."""
         return min(EVIDENCE_PER_BOX * len(self.descs), EVIDENCE_CAP)
 
 
@@ -144,6 +148,7 @@ def _split_point(seg: Segment) -> int | None:
 
 
 def _split(seg: Segment, next_id) -> list[Segment]:
+    """The segment cut where its look changes, recursively."""
     k = _split_point(seg)
     if k is None:
         return [seg]
@@ -371,6 +376,8 @@ def label_models(
 
 
 def _cost(s: Segment, lab: str, models: dict) -> float:
+    """The cost of giving segment `s` label `lab`: unlike the label's look, or against
+    the roster's label, or left unlabelled."""
     if lab == DROP:
         return DROP_COST + DROP_PER_S * (s.t1 - s.t0)
     c = ROSTER_PRIOR if lab != s.roster_label else 0.0
@@ -625,6 +632,8 @@ def _keep_roster_names(
 
 @dataclass
 class Report:
+    """What `resolve` changed, for the command line's report."""
+
     segments: int
     relabelled: int
     relabelled_s: float

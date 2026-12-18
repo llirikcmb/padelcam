@@ -46,6 +46,8 @@ class Detections:
 
 @dataclass
 class Track:
+    """One tracked person in one frame."""
+
     id: int
     label: str
     conf: float
@@ -65,6 +67,8 @@ class Track:
 
 
 class Detector(Protocol):
+    """Finds people in a frame."""
+
     names: dict[int, str]  # class id -> name
 
     def warmup(self, frame_hw: tuple[int, int] | None = None) -> None: ...
@@ -75,4 +79,6 @@ class Detector(Protocol):
 class Tracker(Protocol):
     """Keeps state between frames of one recording."""
 
-    def update(self, det: Detections) -> list[Track]: ...
+    def update(self, det: Detections) -> list[Track]:
+        """The tracks after this frame's detections."""
+        ...

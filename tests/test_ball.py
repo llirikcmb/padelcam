@@ -60,7 +60,7 @@ def test_the_flight_is_chosen_over_clutter_and_a_lamp():
     for i, p in enumerate(pts):
         assert p is not None
         assert abs(p.x - xs[i]) < 3 and abs(p.y - ys[i]) < 3
-        assert p.kind == ("filled" if i in (12, 13, 14) else "seen")
+        assert p.seen == (i not in (12, 13, 14))
 
 
 def test_a_gap_over_a_bounce_is_left_empty():

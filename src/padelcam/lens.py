@@ -28,6 +28,9 @@ import numpy as np
 
 @dataclass(frozen=True)
 class Lens:
+    """The lens model: division model with k1, k2 around the centre (cx, cy), radii
+    scaled by f."""
+
     k1: float
     k2: float
     cx: float
@@ -69,7 +72,8 @@ class Lens:
         return np.stack([xu * s * self.f + self.cx, yu * s * self.f + self.cy], 1)
 
     def _table(self) -> tuple[np.ndarray, np.ndarray]:
-        # r_u as a function of r_d, cut where it stops increasing.
+        """Undistorted radius as a function of distorted radius, cut where
+        it stops increasing."""
         rd = np.linspace(0.0, 1.5, 30001)
         den = 1.0 + self.k1 * rd**2 + self.k2 * rd**4
         with np.errstate(divide="ignore", invalid="ignore"):

@@ -52,6 +52,7 @@ class Buffer:
         self.pending: deque[tuple[int, list]] = deque()
 
     def tap(self, images: Iterable[np.ndarray]) -> Iterator[np.ndarray]:
+        """Pass the frames through, keeping the recent ones."""
         for im in images:
             self.read += 1
             self.frames[self.read] = im
@@ -62,6 +63,7 @@ class Buffer:
             yield im
 
     def push(self, k: int, row: list) -> None:
+        """Queue the candidates of processed frame k until its later frames are read."""
         self.pending.append((k, row))
 
     def _done(self, k: int, row: list) -> tuple[int, list, list[float]]:
@@ -72,9 +74,12 @@ class Buffer:
         return k, row, [contrast(frame, bgs, c[0], c[1]) for c in row]
 
     def ready(self) -> Iterator[tuple[int, list, list[float]]]:
+        """(frame, candidates, their contrast) of the queued frames whose later frames
+        are now read."""
         while self.pending and self.pending[0][0] + self.ahead <= self.read:
             yield self._done(*self.pending.popleft())
 
     def flush(self) -> Iterator[tuple[int, list, list[float]]]:
+        """`ready` for whatever is left at the end of the stream."""
         while self.pending:
             yield self._done(*self.pending.popleft())

@@ -146,12 +146,14 @@ class Homography:
 
 
 def _nearly_collinear(pts: np.ndarray, tol: float = 0.05) -> bool:
+    """Whether points lie close to one line, which leaves a homography undetermined."""
     m = pts - pts.mean(axis=0)
     s = np.linalg.svd(m, compute_uv=False)
     return bool(s[1] < tol * s[0])
 
 
 def _apply(M: np.ndarray, xy: np.ndarray) -> np.ndarray:
+    """Map (n, 2) points through the 3 x 3 matrix M."""
     xy = np.asarray(xy, dtype=np.float64).reshape(-1, 2)
     pts = cv2.perspectiveTransform(xy.reshape(-1, 1, 2), M)
     return pts.reshape(-1, 2)

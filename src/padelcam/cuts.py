@@ -47,6 +47,7 @@ MAX_SPREAD = 0.25  # of the cells: more is the camera, not the players
 
 
 def _small(image: np.ndarray) -> np.ndarray:
+    """A frame reduced for comparison: small, grey and blurred."""
     h, w = image.shape[:2]
     g = cv2.cvtColor(
         cv2.resize(image, (WIDTH, round(h * WIDTH / w)), interpolation=cv2.INTER_AREA),

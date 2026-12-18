@@ -83,6 +83,9 @@ def cache_frames(path: Path, start_s: float, end_s: float, step: int, out: Path)
 
 @dataclass(frozen=True)
 class Sample:
+    """One training example: a window of three cached frames and the labelled ball in
+    one of them."""
+
     start: int  # first cache position of the window
     pos: int  # 0..2, which output map is labelled
     xy: tuple[float, float] | None  # ball at the network's size, or none
@@ -108,6 +111,7 @@ def samples(
 
 
 def disk(xy: tuple[float, float] | None) -> np.ndarray:
+    """The target heatmap: a disk of DISK_R around the ball, or empty."""
     m = np.zeros((H, W), np.float32)
     if xy is not None:
         yy, xx = np.mgrid[0:H, 0:W]
@@ -164,6 +168,7 @@ class Batches:
 
 
 def wbce(logits: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+    """Weighted binary cross-entropy (as WASB trains): confident pixels count less."""
     p = torch.sigmoid(logits.float()).clamp(1e-6, 1 - 1e-6)
     loss = (1 - p) ** 2 * target * torch.log(p) + p**2 * (1 - target) * torch.log(1 - p)
     return -loss.mean()
@@ -204,6 +209,8 @@ def validate(net, frames, val: dict[int, Label], where, scale, device, threshold
 
 @dataclass
 class Source:
+    """One labelled recording to train or validate on: its cached frames and labels."""
+
     frames: np.ndarray
     where: dict[int, int]  # video frame -> cache position
     scale: tuple[float, float]

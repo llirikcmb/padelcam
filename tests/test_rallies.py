@@ -33,7 +33,11 @@ def test_rallies_take_hits_in_play_and_end_after_the_last():
     early, a, b, between = cand(8.5), cand(10.5, False), cand(12.0), cand(25.0)
     (r,) = rallies.assemble([early, a, b, between], t, lo)
     assert r.hits == [early, a, b]  # the serve comes before the players settle
-    assert r.start == 8.5 and r.end == 12.0 + rallies.TAIL_S and r.end_by == "last hit"
+    assert (
+        r.start == 8.5
+        and r.end == 12.0 + rallies.TAIL_S
+        and r.end_by == rallies.BY_LAST_HIT
+    )
 
 
 def test_a_ball_left_at_the_net_ends_the_rally():
@@ -41,7 +45,7 @@ def test_a_ball_left_at_the_net_ends_the_rally():
     lo = np.where((t >= 10) & (t < 18), 2.0, -5.0)
     a, b, late = cand(10.5), cand(11.5, False), cand(14.0)
     (r,) = rallies.assemble([a, b, late], t, lo, stops=[12.2])
-    assert r.hits == [a, b] and r.end_by == "net"
+    assert r.hits == [a, b] and r.end_by == rallies.BY_NET
     assert abs(r.end - (12.2 - rallies.NET_EARLY_S)) < 1e-9
 
 
@@ -50,14 +54,14 @@ def test_net_stop_needs_the_ball_to_stay_at_the_net():
     # straight at the net (metres as pixels), then lying there
     ys = [2 + 0.4 * k for k in range(21)] + [10.0 + 0.01 * k for k in range(15)]
     xs = [5.0 + 0.05 * k for k in range(21)] + [6.0] * 15
-    track = [BallPoint(x, y, "seen", 0) for x, y in zip(xs, ys, strict=True)]
+    track = [BallPoint(x, y, True, 0) for x, y in zip(xs, ys, strict=True)]
     times = [k / fps for k in range(len(track))]
     stops = events.net_stops(track, times, lambda xy: xy, fps)
     assert (
         stops and 20 / fps - 0.15 <= stops[0] <= times[-1]
     )  # at it or where it is lost
     # the same ball flying on over the net is no stop
-    on = [BallPoint(5.0 + 0.05 * k, 2 + 0.4 * k, "seen", 0) for k in range(40)]
+    on = [BallPoint(5.0 + 0.05 * k, 2 + 0.4 * k, True, 0) for k in range(40)]
     assert (
         events.net_stops(
             on, times + [k / fps for k in range(36, 40)], lambda xy: xy, fps
@@ -85,8 +89,8 @@ def test_score_against_labels(tmp_path):
     labelled = rallies.truth(f, 5.0, 60.0)
     assert [c for *_, c in labelled] == [False, False, False, True]
     found = [
-        rallies.Rally(10.1, 12.1, [], "last hit"),
-        rallies.Rally(20.0, 24.0, [], "last hit"),
+        rallies.Rally(10.1, 12.1, [], rallies.BY_LAST_HIT),
+        rallies.Rally(20.0, 24.0, [], rallies.BY_LAST_HIT),
     ]
     s = rallies.score(found, labelled)
     assert (s.judged, s.missed, s.start_ok, s.end_ok) == (2, 1, 2, 1)
@@ -116,7 +120,7 @@ def _serve(near, path, fps=25.0):
     kp = np.zeros((17, 3))
     kp[[pose.L_ELBOW, pose.R_ELBOW]] = [5.0, 45.0, 0.9]
     c.pose = {p.name: {0: (kp, 100.0)}}
-    track = [BallPoint(5.0, 40.0, "seen", 0)] + [BallPoint(*q, "seen", 0) for q in path]
+    track = [BallPoint(5.0, 40.0, True, 0)] + [BallPoint(*q, True, 0) for q in path]
     times = [k / fps for k in range(len(track))]
     reach, rise = hits.serve_flight(c, track, times)
     c.features.update(serve_reach=reach, serve_rise=rise)

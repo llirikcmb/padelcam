@@ -26,6 +26,8 @@ from padelcam import config, court, lens
 
 @dataclass(frozen=True)
 class Camera:
+    """The camera's intrinsics and pose relative to the court."""
+
     K: np.ndarray
     R: np.ndarray  # court -> camera rotation (court z = -height)
     t: np.ndarray
@@ -33,6 +35,8 @@ class Camera:
 
     @classmethod
     def from_court(cls, cfg: config.CourtConfig) -> Camera:
+        """The camera from a court calibration: focal length from the homography, pose
+        by PnP."""
         ln = cfg.lens_model()
         f = focal_from_homography(cfg.homography().H, ln.cx, ln.cy)
         K = np.array([[f, 0, ln.cx], [0, f, ln.cy], [0, 0, 1.0]])
@@ -85,6 +89,7 @@ class Camera:
 
 
 def to_internal(xyh: np.ndarray) -> np.ndarray:
+    """Court (x, y, height) to the frame the pose is fitted in, where z points down."""
     X = np.asarray(xyh, dtype=np.float64).reshape(-1, 3).copy()
     X[:, 2] = -X[:, 2]
     return X

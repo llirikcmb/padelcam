@@ -25,6 +25,8 @@ from padelcam.ball import wasb
 
 @dataclass
 class Candidate:
+    """A place in one frame where the network sees a ball."""
+
     x: float  # px in the full frame
     y: float
     score: float  # heatmap mass of the blob
@@ -53,6 +55,8 @@ def blobs(hm: np.ndarray, threshold: float) -> list[tuple[float, float, float, f
 
 
 class BallDetector:
+    """The ball network (WASB) over a stream of frames: heatmaps, then candidates."""
+
     def __init__(
         self,
         weights,
@@ -73,6 +77,7 @@ class BallDetector:
         self._norm = (mean, std)
 
     def _prep(self, image: np.ndarray) -> torch.Tensor:
+        """One frame as the network wants it: resized, RGB, normalised."""
         small = cv2.resize(image, wasb.INPUT_WH, interpolation=cv2.INTER_AREA)
         t = torch.from_numpy(small[:, :, ::-1].copy()).to(self.device)
         t = t.permute(2, 0, 1).float() / 255.0

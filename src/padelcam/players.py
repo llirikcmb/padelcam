@@ -58,6 +58,12 @@ SHORT_BOX = 0.9  # a cut box must be under this fraction of the known height
 MAX_EXTEND = 0.7  # never add more than this fraction of the known height
 OVERLAP = 0.5  # share of a box's bottom edge inside another box that cuts it
 
+# why the bottom of a box may not be the feet (Foot.hidden; kept in the
+# positions file)
+NOT_CUT = ""  # it is the feet
+CUT_BY_FRAME = "frame"  # the box reaches the bottom edge of the picture
+CUT_BY_PERSON = "box"  # another person's box is in front of its bottom
+
 
 @dataclass
 class HeightModel:
@@ -69,6 +75,7 @@ class HeightModel:
     samples: int = 0
 
     def predict(self, foot_y: np.ndarray | float) -> np.ndarray | float:
+        """Box height in px of an upright person with their feet on row foot_y."""
         return self.a + self.b * foot_y
 
     def foot_from_top(self, top_y: float) -> float:
@@ -123,20 +130,20 @@ class Geometry:
 
 
 def cut_from_below(track: Track, others: list[Track], geo: Geometry) -> str:
-    """Why the bottom of this box may not be the feet: "frame" (the bottom
-    edge of the picture), "box" (another person's box in front of it), or
-    "" when it looks clean. The net is not an occluder: its mesh is
-    see-through, and the top tape hides a few pixels at most."""
+    """Why the bottom of this box may not be the feet: CUT_BY_FRAME,
+    CUT_BY_PERSON, or NOT_CUT when it looks clean. The net is not an
+    occluder: its mesh is see-through, and the top tape hides a few pixels
+    at most."""
     x1, _, x2, y2 = track.xyxy
     if y2 >= geo.frame_hw[0] - 2:
-        return "frame"
+        return CUT_BY_FRAME
     for o in others:
         if o.id == track.id or o.xyxy[3] <= y2:
             continue  # not in front
         ox1, oy1, ox2, _ = o.xyxy
         if oy1 < y2 and (min(x2, ox2) - max(x1, ox1)) > OVERLAP * (x2 - x1):
-            return "box"
-    return ""
+            return CUT_BY_PERSON
+    return NOT_CUT
 
 
 class TrackHeights:
@@ -162,17 +169,23 @@ class TrackHeights:
 
 @dataclass
 class Foot:
+    """Where a person stands: in pixels, in court metres, and whether it was
+    extrapolated."""
+
     xy_px: tuple[float, float]
     xy_m: tuple[float, float]
-    hidden: str  # "", "frame" or "box": why the feet were extrapolated
+    hidden: str  # why the feet were extrapolated: CUT_BY_..., or NOT_CUT
 
 
 def foot_point(
-    track: Track, geo: Geometry, cut: str = "", known_height: float | None = None
+    track: Track, geo: Geometry, cut: str = NOT_CUT, known_height: float | None = None
 ) -> Foot:
+    """Where the person in `track` stands. If the bottom of the box is cut (`cut`), the
+    feet are extrapolated from the head with the person's known height or the height
+    model."""
     x1, y1, x2, y2 = track.xyxy
     cx, bottom = (x1 + x2) / 2, float(y2)
-    hidden = ""
+    hidden = NOT_CUT
     if cut:
         if known_height is not None:
             guess = y1 + known_height
@@ -194,6 +207,8 @@ def foot_point(
 
 @dataclass
 class Candidate:
+    """A person who may be a player in this frame: their track and where they stand."""
+
     track: Track
     foot: Foot
     inside: bool = True  # on the court (plus margin), not just near it
@@ -270,6 +285,8 @@ def height_samples(
 
 @dataclass
 class Slot:
+    """One player label (P1-P4) and the track that carries it now."""
+
     label: str
     track_id: int | None = None
     last_track: int | None = None  # the id before a swap let go of it
@@ -281,6 +298,8 @@ class Slot:
 
 @dataclass
 class Handover:
+    """A label passing from one track to another."""
+
     t_s: float
     label: str
     from_track: int | None
@@ -290,11 +309,14 @@ class Handover:
 
 
 def _dist(a: tuple[float, float], b: tuple[float, float]) -> float:
+    """Distance between two points."""
     return float(np.hypot(a[0] - b[0], a[1] - b[1]))
 
 
 @dataclass
 class Roster:
+    """The four player labels, kept frame to frame on the tracks (see `update`)."""
+
     cfg: PlayersConfig
     slots: list[Slot] = field(
         default_factory=lambda: [Slot(f"P{i}") for i in range(1, 5)]
@@ -303,9 +325,11 @@ class Roster:
     swaps: int = 0  # alive tracks dropped for jumping beyond reach
 
     def _reach(self, s: Slot, t_s: float) -> float:
+        """How far from its last position slot `s` may be picked up at t_s."""
         return self.cfg.handover_m + self.cfg.speed_mps * (t_s - s.last_seen)
 
     def _take(self, s: Slot, c: Candidate, t_s: float) -> None:
+        """Slot `s` takes candidate `c`; a change of track is logged as a handover."""
         tid = c.track.id
         prev = s.track_id if s.track_id is not None else s.last_track
         if prev is not None and prev != tid:
@@ -327,60 +351,63 @@ class Roster:
             s.after_cut = True
 
     def update(self, cands: list[Candidate], t_s: float) -> dict[str, Candidate]:
-        """Assign candidates to slots; returns label -> candidate for this
-        frame. Candidates nobody can take are dropped."""
-        free = {c.track.id: c for c in cands}
-        seen: dict[str, Candidate] = {}
+        """Give this frame's candidates the player labels: label -> candidate.
+        Candidates no label takes are dropped."""
+        free = {cand.track.id: cand for cand in cands}
+        chosen: dict[str, Candidate] = {}
         # 1. slots whose track is still alive and has not jumped
-        for s in self.slots:
-            c = free.get(s.track_id)
-            if c is None:
+        for slot in self.slots:
+            cand = free.get(slot.track_id)
+            if cand is None:
                 continue
-            if s.xy_m is not None and _dist(c.xy_m, s.xy_m) > self._reach(s, t_s):
+            if slot.xy_m is not None and _dist(cand.xy_m, slot.xy_m) > self._reach(
+                slot, t_s
+            ):
                 self.swaps += 1
-                s.track_id, s.last_track = None, s.track_id  # id is someone else's
+                # the tracker gave this id to someone else
+                slot.track_id, slot.last_track = None, slot.track_id
                 continue
-            free.pop(s.track_id)
-            s.xy_m, s.last_seen = c.xy_m, t_s
-            seen[s.label] = c
+            free.pop(slot.track_id)
+            slot.xy_m, slot.last_seen = cand.xy_m, t_s
+            chosen[slot.label] = cand
         eligible = {
-            tid: c
-            for tid, c in free.items()
-            if c.inside and c.track.conf >= self.cfg.min_conf
+            tid: cand
+            for tid, cand in free.items()
+            if cand.inside and cand.track.conf >= self.cfg.min_conf
         }
-        # 2. held slots take the nearest eligible track within reach
+        # 2. slots still held take the nearest eligible track within reach
         held = [
-            s
-            for s in self.slots
-            if s.label not in seen
-            and s.xy_m is not None
-            and not s.after_cut
-            and t_s - s.last_seen <= self.cfg.hold_s
+            slot
+            for slot in self.slots
+            if slot.label not in chosen
+            and slot.xy_m is not None
+            and not slot.after_cut
+            and t_s - slot.last_seen <= self.cfg.hold_s
         ]
-        for s in sorted(held, key=lambda s: s.last_seen, reverse=True):
-            best, best_d = None, self._reach(s, t_s)
-            for tid, c in eligible.items():
-                d = _dist(c.xy_m, s.xy_m)
+        for slot in sorted(held, key=lambda slot: slot.last_seen, reverse=True):
+            best, best_d = None, self._reach(slot, t_s)
+            for tid, cand in eligible.items():
+                d = _dist(cand.xy_m, slot.xy_m)
                 if d < best_d:
                     best, best_d = tid, d
             if best is not None:
-                c = eligible.pop(best)
-                self._take(s, c, t_s)
-                seen[s.label] = c
+                cand = eligible.pop(best)
+                self._take(slot, cand, t_s)
+                chosen[slot.label] = cand
         # 3. empty or expired slots take what is left, nearest first
-        for s in self.slots:
-            if s.label in seen or not eligible:
+        for slot in self.slots:
+            if slot.label in chosen or not eligible:
                 continue
-            if s.track_id is not None and t_s - s.last_seen <= self.cfg.hold_s:
+            if slot.track_id is not None and t_s - slot.last_seen <= self.cfg.hold_s:
                 continue  # still held, nothing within reach appeared
-            if s.xy_m is None:
+            if slot.xy_m is None:
                 tid = next(iter(eligible))
             else:
-                tid = min(eligible, key=lambda k: _dist(eligible[k].xy_m, s.xy_m))
-            c = eligible.pop(tid)
-            self._take(s, c, t_s)
-            seen[s.label] = c
-        return seen
+                tid = min(eligible, key=lambda k: _dist(eligible[k].xy_m, slot.xy_m))
+            cand = eligible.pop(tid)
+            self._take(slot, cand, t_s)
+            chosen[slot.label] = cand
+        return chosen
 
 
 def assign(

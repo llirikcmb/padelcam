@@ -66,12 +66,15 @@ def track(
 
 
 def sidecar(path: Path | str) -> Path:
+    """The appearance descriptor file that goes with a tracks file."""
     return Path(str(path).removesuffix(".jsonl") + ".app.npz")
 
 
 def write_tracks(
     path: Path | str, rows: Iterator[tuple[int, float, list[Track]]], header: dict
 ) -> None:
+    """Write the tracks file (one JSON line per frame after a header) and, if tracks
+    carry descriptors, its sidecar."""
     frames, ids, descs = [], [], []
     with open(path, "w") as f:
         f.write(json.dumps({"header": header}) + "\n")
@@ -103,6 +106,8 @@ def write_tracks(
 
 
 def read_tracks(path: Path | str) -> tuple[dict, list[tuple[int, float, list[Track]]]]:
+    """The tracks file back: its header and (frame, t, tracks) per frame, with
+    descriptors from the sidecar if there is one."""
     descs: dict[tuple[int, int], np.ndarray] = {}
     side = sidecar(path)
     if side.exists():

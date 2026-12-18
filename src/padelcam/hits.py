@@ -47,7 +47,7 @@ from pathlib import Path
 import numpy as np
 
 from padelcam import pose, trees
-from padelcam.ball.events import Event
+from padelcam.ball.events import GAP, START, Event
 from padelcam.ball.track import BallPoint
 from padelcam.court import NET_Y
 from padelcam.pose import SHOULDERS, WRISTS
@@ -67,12 +67,19 @@ KEY_CONF = 0.3
 BACK_S = 1.0  # how far back a ball that reappears is followed
 BACK_POINTS = 6  # seen points after it reappears, for the arc
 # how the ball leaves the hitter (serve_flight)
-FLIGHT_FROM_S, FLIGHT_TO_S = (
-    0.3,
-    1.0,
-)  # the reach is taken over this, the rise to the end
+FLIGHT_FROM_S = 0.3  # the reach is taken from this long after the hit ...
+FLIGHT_TO_S = 1.0  # ... to this, and the rise over all of it
 FLIGHT_STEP = 0.45  # the path breaks at a step over this many box heights a frame
 FLIGHT_JUMP = 0.9  # or over this many at all
+
+UNSEEN = "unseen"  # Event.kind of a hit inferred where the ball came back
+# from a player it was not seen at (see `unseen`)
+
+# the two hit models (keys in the models file): picture only, and picture
+# with the sound of the ball on the racket
+PICTURE = "video"
+WITH_SOUND = "audio"
+LABEL_HIT = "hit"  # tools/hit_labeler.py's kind of a hit; any other ends a rally
 
 FEATURES = [
     "rel_y",  # ball height in the box: 0 head, 1 feet
@@ -108,6 +115,8 @@ FEATURES = [
 
 @dataclass
 class Player:
+    """A player as the hit stage knows them: name, box and where they stand."""
+
     name: str
     box: tuple[float, float, float, float]
     near: bool  # on the camera's half
@@ -116,6 +125,8 @@ class Player:
 
 @dataclass
 class Candidate:
+    """A break in the ball's path that may be a hit, with its hitter and features."""
+
     event: Event
     frame: int  # video frame
     t: float
@@ -173,6 +184,7 @@ _MOTION = (
 
 
 def _horiz(v: np.ndarray) -> float:
+    """How horizontal a velocity is: |vx| / |v|."""
     return float(abs(v[0]) / (np.linalg.norm(v) + 1e-9))
 
 
@@ -196,7 +208,7 @@ def _rate(track, k, step, box, fps) -> float:
     ks = [
         j
         for j in range(k, k + step * (reach + 1), step)
-        if 0 <= j < len(track) and track[j] is not None and track[j].kind == "seen"
+        if 0 <= j < len(track) and track[j] is not None and track[j].seen
     ]
     if len(ks) < 2:
         return 0.0
@@ -235,12 +247,12 @@ def unseen(
     out = []
     back = round(BACK_S * fps)
     for e in evs:
-        if e.kind != "start":
+        if e.kind != START:
             continue
         ks = [
             j
             for j in range(e.k, min(len(track), e.k + back))
-            if track[j] is not None and track[j].kind == "seen"
+            if track[j] is not None and track[j].seen
         ][:BACK_POINTS]
         if len(ks) < 4:
             continue
@@ -248,7 +260,7 @@ def unseen(
         c = np.polyfit(t, np.array([(track[j].x, track[j].y) for j in ks]), 2)
         best = None
         for j in range(e.k - 1, max(-1, e.k - back), -1):
-            if track[j] is not None and track[j].kind == "seen":
+            if track[j] is not None and track[j].seen:
                 break  # back at the ball we saw: not a hidden hit
             x, y = (np.polyval(c[:, i], j - e.k) for i in range(2))
             for pl in positions.get(frames[j], []):
@@ -263,11 +275,13 @@ def unseen(
             continue
         _, j, x, y = best
         v = 2 * c[0] * (j - e.k) + c[1]
-        out.append(Event(j, x, y, None, (float(v[0]), float(v[1])), "unseen"))
+        out.append(Event(j, x, y, None, (float(v[0]), float(v[1])), UNSEEN))
     return out
 
 
 def _formation(positions, frames, k, name, fps) -> float:
+    """Share of the frames in the last FORMATION_S before k with the players in serve
+    formation for `name`."""
     ks = range(max(0, k - round(FORMATION_S * fps)), k + 1)
     return float(np.mean([serving(positions.get(frames[j], []), name) for j in ks]))
 
@@ -330,8 +344,8 @@ def features(
             "pause": min(3.0, c.t - out[i - 1].t) if i else 3.0,
             "no_in": float(e.v_in is None),
             "no_out": float(e.v_out is None),
-            "in_gap": float(e.kind == "gap"),
-            "unseen": float(e.kind == "unseen"),
+            "in_gap": float(e.kind == GAP),
+            "unseen": float(e.kind == UNSEEN),
             "depth": 0.0 if hb is None else abs(hb.xy[1] - NET_Y),
             "formation": 0.0
             if hb is None
@@ -380,6 +394,8 @@ def _racket(kp, x, y) -> int | None:
 
 
 def _pose_features(c: Candidate) -> dict[str, float]:
+    """The pose features of a candidate (wrist near the ball, arm, swing speed) from its
+    hitter's poses."""
     f = dict.fromkeys(_POSE, 0.0)
     f["wrist"] = 2.0
     steps = c.pose.get(c.hitter.name) if c.hitter is not None else None
@@ -502,7 +518,7 @@ class Model:
 
 
 def save_models(path: Path | str, models: dict[str, Model]) -> None:
-    """Models by name ("video", "audio") into one file."""
+    """Models by name (PICTURE, WITH_SOUND) into one file."""
     import pickle
 
     Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -511,6 +527,7 @@ def save_models(path: Path | str, models: dict[str, Model]) -> None:
 
 
 def load_models(path: Path | str) -> dict[str, Model]:
+    """The hit models from a file made by `padelcam hits-train`."""
     import pickle
 
     with open(path, "rb") as f:  # our own file, made by `padelcam hits-train`
@@ -519,6 +536,7 @@ def load_models(path: Path | str) -> dict[str, Model]:
 
 
 def matrix(cands: list[Candidate], names: list[str] | None = None) -> np.ndarray:
+    """The candidates' features as rows of a matrix, in the order of `names`."""
     names = FEATURES if names is None else names
     return np.array([[c.features[f] for f in names] for c in cands], float).reshape(
         -1, len(names)
@@ -526,47 +544,53 @@ def matrix(cands: list[Candidate], names: list[str] | None = None) -> np.ndarray
 
 
 def decode(
-    cands: list[Candidate], log_odds: np.ndarray, d: Decoder | None = None
+    cands: list[Candidate], log_odds: np.ndarray, prices: Decoder | None = None
 ) -> list[Candidate]:
-    """The chain of hits with the largest total price (see the module
-    text): MIN_GAP_S apart; within a rally a pair hitting twice in a row
-    pays `same_side`; a hit more than RALLY_GAP_S after the one before
-    opens a rally and pays a start price."""
-    d = d or Decoder()
-    idx = [i for i in np.argsort([c.t for c in cands]) if cands[i].hitter is not None]
-    # an event below this could never pay its way, even inside a rally
-    idx = [i for i in idx if log_odds[i] - d.bias > -1.0]
-    t = np.array([cands[i].t for i in idx])
-    best = np.zeros(len(idx))
-    prev = np.full(len(idx), -1)
+    """The hits: the chain of candidates with the largest total price.
+
+    Hits in a chain are at a player and at least MIN_GAP_S apart. Each
+    earns its log-odds less `prices.bias`; within a rally a pair hitting
+    twice in a row pays `same_side`; a hit more than RALLY_GAP_S after the
+    one before starts a rally and pays a start price, less from the serve
+    formation. Exact, by dynamic programming in time order (see the module
+    text)."""
+    prices = prices or Decoder()
+    order = [i for i in np.argsort([c.t for c in cands]) if cands[i].hitter is not None]
+    # a candidate below this could never pay its way, even inside a rally
+    order = [i for i in order if log_odds[i] - prices.bias > -1.0]
+    t = np.array([cands[i].t for i in order])
+    best = np.zeros(len(order))  # the price of the best chain ending at each
+    prev = np.full(len(order), -1)  # the hit before it in that chain, -1 if none
     closed = 0.0  # best chain that ended over RALLY_GAP_S ago (or nothing)
-    closed_at, lo = -1, 0
-    for a, i in enumerate(idx):
-        c = cands[i]
-        while lo < a and t[a] - t[lo] > RALLY_GAP_S:
-            if best[lo] > closed:
-                closed, closed_at = best[lo], lo
-            lo += 1
-        gain = float(log_odds[i]) - d.bias
-        start = (
-            d.serve_start if c.features.get("formation", 0.0) > 0.5 else d.other_start
-        )
-        best[a], prev[a] = closed + gain - start, closed_at if closed > 0 else -1
-        for b in range(lo, a):
-            if t[a] - t[b] < MIN_GAP_S:
+    closed_at = -1
+    first_open = 0  # the first candidate less than RALLY_GAP_S back
+    for k, i in enumerate(order):
+        cand = cands[i]
+        while first_open < k and t[k] - t[first_open] > RALLY_GAP_S:
+            if best[first_open] > closed:
+                closed, closed_at = best[first_open], first_open
+            first_open += 1
+        gain = float(log_odds[i]) - prices.bias
+        from_formation = cand.features.get("formation", 0.0) > 0.5
+        start = prices.serve_start if from_formation else prices.other_start
+        # this hit starts a rally after the best chain that has ended ...
+        best[k], prev[k] = closed + gain - start, closed_at if closed > 0 else -1
+        # ... or follows an earlier hit of the same rally
+        for j in range(first_open, k):
+            if t[k] - t[j] < MIN_GAP_S:
                 continue
-            v = best[b] + gain
-            if cands[idx[b]].hitter.near == c.hitter.near:
-                v -= d.same_side
-            if v > best[a]:
-                best[a], prev[a] = v, b
-    if not idx or best.max() <= 0:
+            price = best[j] + gain
+            if cands[order[j]].hitter.near == cand.hitter.near:
+                price -= prices.same_side
+            if price > best[k]:
+                best[k], prev[k] = price, j
+    if not order or best.max() <= 0:
         return []
-    a = int(np.argmax(best))
+    k = int(np.argmax(best))
     out = []
-    while a >= 0:
-        out.append(cands[idx[a]])
-        a = int(prev[a])
+    while k >= 0:
+        out.append(cands[order[k]])
+        k = int(prev[k])
     return out[::-1]
 
 
@@ -586,7 +610,7 @@ def load_labels(
     with open(path) as f:
         for r in csv.DictReader(f):
             t = float(r["t"])
-            if r["kind"] == "hit":
+            if r["kind"] == LABEL_HIT:
                 hits_t.append(t)
                 first = t if first is None else first
                 last = t
@@ -651,6 +675,7 @@ def save(path: Path | str, header: dict, cands: list[Candidate]) -> None:
 
 
 def load(path: Path | str) -> tuple[dict, list[Candidate]]:
+    """The candidates back from `save`."""
     header, out = {}, []
     with open(path) as f:
         for line in f:
@@ -690,7 +715,7 @@ def serve_flight(c: Candidate, track, times) -> tuple[float, float]:
         if times[k] > t0 + FLIGHT_TO_S:
             break
         q = track[k]
-        if q is None or q.kind != "seen":
+        if q is None or not q.seen:
             continue
         if times[k] > t0 + FLIGHT_FROM_S:
             reach = max(reach, float(np.hypot(q.x - cx, q.y - cy)) / h)
@@ -770,22 +795,19 @@ def build(
 
 def choose(
     cands: list[Candidate], header: dict, model_path: Path | str, no_audio: bool
-) -> tuple[list[Candidate], str]:
-    """The decoded hits, and which model chose them: "audio" where the
-    candidates have sound and it is not turned off, else "video"."""
+) -> tuple[list[Candidate], bool]:
+    """The hits among the candidates, and whether the sound was used: it is
+    where the candidates have it, the models file has a model for it and
+    `no_audio` is not set."""
     models = load_models(model_path)
-    kind = (
-        "audio"
-        if header.get("audio") and not no_audio and "audio" in models
-        else "video"
-    )
-    m = models[kind]
-    return decode(cands, m.log_odds(matrix(cands, m.features)), m.decoder), kind
+    with_sound = bool(header.get("audio")) and not no_audio and WITH_SOUND in models
+    m = models[WITH_SOUND if with_sound else PICTURE]
+    return decode(cands, m.log_odds(matrix(cands, m.features)), m.decoder), with_sound
 
 
 def train(plan: list[dict]) -> tuple[dict[str, Model], list[str]]:
-    """The "video" and "audio" models from a plan of {candidates, labels}
-    windows; the second model only from windows that have sound. Also a
+    """The hit models, PICTURE and WITH_SOUND, from a plan of {candidates,
+    labels} windows; the second only from windows that have sound. Also a
     line of report per model."""
     from padelcam import audio
 
@@ -794,8 +816,8 @@ def train(plan: list[dict]) -> tuple[dict[str, Model], list[str]]:
         _, cands = load(s["candidates"])
         hit_t, _ = load_labels(s["labels"])
         sets.append((cands, targets(cands, hit_t)))
-    names = {"video": FEATURES, "audio": FEATURES + audio.FEATURES}
-    decoders = {"video": Decoder(bias=-2.5), "audio": Decoder(bias=-2.75)}
+    names = {PICTURE: FEATURES, WITH_SOUND: FEATURES + audio.FEATURES}
+    decoders = {PICTURE: Decoder(bias=-2.5), WITH_SOUND: Decoder(bias=-2.75)}
     models, report = {}, []
     for kind, feats in names.items():
         use = [(c, y) for c, y in sets if c and all(f in c[0].features for f in feats)]

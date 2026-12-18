@@ -8,7 +8,7 @@ FPS = 25.0
 
 def path(points, n):
     """A track of n frames: {k: (x, y)} seen, the rest unseen."""
-    return [BallPoint(*points[k], "seen", 0) if k in points else None for k in range(n)]
+    return [BallPoint(*points[k], True, 0) if k in points else None for k in range(n)]
 
 
 def arc(k0, k1, p0, v, g=0.4):

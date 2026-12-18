@@ -229,8 +229,8 @@ def _fail(msg: str) -> int:
     return 1
 
 
-def _kind(kind: str) -> str:
-    return "picture and sound" if kind == "audio" else "picture only"
+def _used(with_sound: bool) -> str:
+    return "picture and sound" if with_sound else "picture only"
 
 
 # --- the camera
@@ -451,7 +451,7 @@ def _players(args) -> int:
         players.write_positions(args.positions, rows, assigned)
 
     counts: dict[int, int] = {}
-    hidden = {"frame": 0, "box": 0}
+    hidden = {players.CUT_BY_FRAME: 0, players.CUT_BY_PERSON: 0}
     for a in assigned:
         counts[len(a)] = counts.get(len(a), 0) + 1
         for c in a.values():
@@ -462,7 +462,8 @@ def _players(args) -> int:
     print(
         f"{len(rows)} frames, {span:.0f} s; players per frame "
         f"{dict(sorted(counts.items()))}; feet extrapolated: frame edge "
-        f"{hidden['frame']}, behind a player {hidden['box']}"
+        f"{hidden[players.CUT_BY_FRAME]}, "
+        f"behind a player {hidden[players.CUT_BY_PERSON]}"
     )
     if hm:
         print(
@@ -579,7 +580,7 @@ def _rallies(args) -> int:
         return _fail(
             f"{args.candidates} has no net stops: run `padelcam hit-candidates` again"
         )
-    chosen, kind = hits.choose(cands, header, settings.hits.model, args.no_audio)
+    chosen, with_sound = hits.choose(cands, header, settings.hits.model, args.no_audio)
     try:
         found = rallies.find(
             chosen,
@@ -592,9 +593,10 @@ def _rallies(args) -> int:
         return _fail(f"{args.poses}: {e}")
     kept = [c for r in found for c in r.hits]
     print(
-        f"{len(found)} rallies ({sum(r.end_by == 'net' for r in found)} end at the net, "
+        f"{len(found)} rallies "
+        f"({sum(r.end_by == rallies.BY_NET for r in found)} end at the net, "
         f"{sum(len(r.hits) == 1 for r in found)} of one serve), "
-        f"{len(kept)} of {len(chosen)} hits in them ({_kind(kind)})"
+        f"{len(kept)} of {len(chosen)} hits in them ({_used(with_sound)})"
     )
     if args.out:
         rallies.write_csv(args.out, found)
@@ -623,10 +625,10 @@ def _hits(args) -> int:
 
     settings = config.load_settings(args.settings)
     header, cands = hits.load(args.candidates)
-    chosen, kind = hits.choose(
+    chosen, with_sound = hits.choose(
         cands, header, args.model or settings.hits.model, args.no_audio
     )
-    print(f"{len(chosen)} hits ({_kind(kind)})")
+    print(f"{len(chosen)} hits ({_used(with_sound)})")
     if args.out:
         hits.write_csv(args.out, chosen)
         print(f"  -> {args.out}")
@@ -678,7 +680,7 @@ def _ball_eval(args) -> int:
             f: (max(c, key=lambda c: c[3])[:2] if c else None) for f, _, c in rows
         },
         "tracker, seen only": {
-            f: None if p is None or p.kind != "seen" else (p.x, p.y)
+            f: None if p is None or not p.seen else (p.x, p.y)
             for f, p in zip(frames, track, strict=True)
         },
         "tracker, gaps filled": {

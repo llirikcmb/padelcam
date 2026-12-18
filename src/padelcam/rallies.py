@@ -85,8 +85,14 @@ SERVE_REACH = 3.0  # far server: box heights the ball gets from the box centre
 SERVE_RISE = 0.3  # near server: box heights the ball rises above the elbows
 SERVE_CLEAR_S = 3.0  # not this soon before a rally (its own serve's lead-up)
 
+# Rally.end_by, how the end was found (kept in rallies.csv)
+BY_NET = "net"  # the ball stopped at the net
+BY_LAST_HIT = "last hit"  # TAIL_S after the last hit
+BY_SERVE = "serve"  # a lone serve (a fault): TAIL_S after it
+
 
 def _angle(a, b, c):
+    """The angle at b (degrees) between b->a and b->c."""
     u, v = a - b, c - b
     cos = (u * v).sum(-1) / (
         np.linalg.norm(u, axis=-1) * np.linalg.norm(v, axis=-1) + 1e-9
@@ -150,6 +156,7 @@ def features(p: Poses, cuts: list[float] = ()) -> tuple[np.ndarray, list[str]]:
 
 
 def _features(p: Poses) -> tuple[np.ndarray, list[str]]:
+    """The features of every sample, without the cut handling of `features`."""
     w1 = max(1, round(NEAR_S / p.step_s))
     w2 = max(1, round(FAR_S / p.step_s))
     spans = (("now", 0, 0), ("past1", -w1, -1), ("past2", -w2, -1),
@@ -187,6 +194,9 @@ def in_play(t: np.ndarray, spans: list[tuple[float, float, bool]]) -> np.ndarray
 
 @dataclass
 class Model:
+    """The in-play model: trees on the pose features, and the pose step it was trained
+    on."""
+
     features: list[str]
     est: object
     step_s: float
@@ -211,72 +221,79 @@ class Model:
 
 def segments(
     t: np.ndarray,
-    lo: np.ndarray,
+    log_odds: np.ndarray,
     threshold: float = THRESHOLD,
     bridge: float = BRIDGE_S,
     min_len: float = MIN_LEN_S,
 ) -> list[tuple[float, float]]:
-    """Stretches with lo above threshold, dips under `bridge` joined,
-    those shorter than `min_len` dropped."""
+    """The stretches in play, as (start, end) times: where `log_odds` is
+    above `threshold`, dips shorter than `bridge` joined, stretches
+    shorter than `min_len` dropped."""
     runs: list[list[float]] = []
     start = None
-    for x, on in zip(t, lo > threshold, strict=True):
-        if on and start is None:
-            start = x
-        elif not on and start is not None:
-            runs.append([start, x])
+    for time, in_play in zip(t, log_odds > threshold, strict=True):
+        if in_play and start is None:
+            start = time
+        elif not in_play and start is not None:
+            runs.append([start, time])
             start = None
     if start is not None:
         runs.append([start, t[-1]])
     joined: list[list[float]] = []
-    for a, b in runs:
-        if joined and a - joined[-1][1] <= bridge:
-            joined[-1][1] = b
+    for start, end in runs:
+        if joined and start - joined[-1][1] <= bridge:
+            joined[-1][1] = end
         else:
-            joined.append([a, b])
-    return [(a, b) for a, b in joined if b - a >= min_len]
+            joined.append([start, end])
+    return [(start, end) for start, end in joined if end - start >= min_len]
 
 
 @dataclass
 class Rally:
+    """One rally: when it starts and ends, its hits, and how its end was found."""
+
     start: float
     end: float
     hits: list[Candidate]
-    end_by: str  # "net", "last hit" or "serve"
+    end_by: str  # BY_NET, BY_LAST_HIT or BY_SERVE
 
 
 def assemble(
     chosen: list[Candidate],
     t: np.ndarray,
-    lo: np.ndarray,
+    log_odds: np.ndarray,
     stops: list[float] = (),
     cuts: list[float] = (),
 ) -> list[Rally]:
-    """Rallies from the hits and the in-play log-odds (see the module
-    text). An edit cut ends a rally: no rally, and no lead-in, reaches
-    across one."""
+    """The rallies, from the hits and the in-play log-odds at times `t`:
+    each stretch in play with the hits in it and up to LEAD_S before it,
+    ending TAIL_S after its last hit or where the ball stops at the net
+    (`stops`). An edit cut (`cuts`) ends a rally: no rally, and no
+    lead-in, reaches across one. See the module text."""
     cuts = sorted(cuts)
     out = []
-    taken: set[int] = set()
-    for a0, b0 in segments(t, lo):
-        edges = [a0, *(c for c in cuts if a0 < c < b0), b0]
-        for a, b in itertools.pairwise(edges):
-            if b - a < MIN_LEN_S:
+    taken: set[int] = set()  # ids of hits already in a rally
+    for stretch_start, stretch_end in segments(t, log_odds):
+        inner_cuts = [c for c in cuts if stretch_start < c < stretch_end]
+        edges = [stretch_start, *inner_cuts, stretch_end]
+        for start, end in itertools.pairwise(edges):
+            if end - start < MIN_LEN_S:
                 continue
-            lead = max([a - LEAD_S, *(c for c in cuts if c <= a + 1e-6)])
-            r = [c for c in chosen if lead <= c.t <= b and id(c) not in taken]
-            if not r:
+            lead = max([start - LEAD_S, *(c for c in cuts if c <= start + 1e-6)])
+            hits = [h for h in chosen if lead <= h.t <= end and id(h) not in taken]
+            if not hits:
                 continue
-            end, by = r[-1].t + TAIL_S, "last hit"
-            for j, h in enumerate(r):
-                nxt = r[j + 1].t if j + 1 < len(r) else h.t + RALLY_GAP_S
-                s = next((x for x in stops if h.t + 0.1 < x < nxt), None)
-                if s is not None:
-                    r, end, by = r[: j + 1], max(s - NET_EARLY_S, h.t), "net"
+            rally_end, end_by = hits[-1].t + TAIL_S, BY_LAST_HIT
+            for j, hit in enumerate(hits):
+                next_t = hits[j + 1].t if j + 1 < len(hits) else hit.t + RALLY_GAP_S
+                stop = next((s for s in stops if hit.t + 0.1 < s < next_t), None)
+                if stop is not None:  # the ball stopped at the net after this hit
+                    hits = hits[: j + 1]
+                    rally_end, end_by = max(stop - NET_EARLY_S, hit.t), BY_NET
                     break
-            end = min([end, *(c for c in cuts if c > r[-1].t)])
-            taken.update(map(id, r))
-            out.append(Rally(r[0].t, end, r, by))
+            rally_end = min([rally_end, *(c for c in cuts if c > hits[-1].t)])
+            taken.update(map(id, hits))
+            out.append(Rally(hits[0].t, rally_end, hits, end_by))
     return out
 
 
@@ -297,28 +314,27 @@ def lone_serves(
     cuts: list[float] = (),
     serve=served,
 ) -> list[Rally]:
-    """`found` with a one-serve rally for each hit from the serve
-    formation that no rally took, is not just before or in one, and
-    `serve(c)` (the ball flies off like a serve)."""
-    taken = {id(c) for r in found for c in r.hits}
+    """`found` and a rally of one serve (a fault) for each hit that no
+    rally took, comes from the serve formation, is not just before or in
+    a rally, and `serve(hit)` says flew off like a serve."""
+    taken = {id(h) for r in found for h in r.hits}
     out = list(found)
-    for c in chosen:
+    for hit in chosen:
         if (
-            id(c) in taken
-            or c.hitter is None
-            or c.features.get("formation", 0.0) < 0.5
-            or any(r.start - SERVE_CLEAR_S <= c.t <= r.end + 0.5 for r in out)
-            or not serve(c)
+            id(hit) in taken
+            or hit.hitter is None
+            or hit.features.get("formation", 0.0) < 0.5
+            or any(r.start - SERVE_CLEAR_S <= hit.t <= r.end + 0.5 for r in out)
+            or not serve(hit)
         ):
             continue
-        s = next((x for x in stops if c.t + 0.1 < x < c.t + RALLY_GAP_S), None)
-        end, by = (
-            (max(s - NET_EARLY_S, c.t), "net")
-            if s is not None
-            else (c.t + TAIL_S, "serve")
-        )
-        end = min([end, *(x for x in cuts if x > c.t)])
-        out.append(Rally(c.t, end, [c], by))
+        stop = next((s for s in stops if hit.t + 0.1 < s < hit.t + RALLY_GAP_S), None)
+        if stop is not None:
+            end, end_by = max(stop - NET_EARLY_S, hit.t), BY_NET
+        else:
+            end, end_by = hit.t + TAIL_S, BY_SERVE
+        end = min([end, *(c for c in cuts if c > hit.t)])
+        out.append(Rally(hit.t, end, [hit], end_by))
     return sorted(out, key=lambda r: r.start)
 
 
@@ -333,6 +349,8 @@ def truth(path: Path | str, t0: float, t1: float) -> list[tuple[float, float, bo
 
 @dataclass
 class Score:
+    """Found rallies against labelled ones (see `score`)."""
+
     found: int
     labelled: int
     judged: int  # labelled rallies wholly in the stretch that were found
@@ -374,8 +392,9 @@ def find(
             f"{model.step_s} s"
         )
     X, names = features(poses, cuts)
-    lo = model.log_odds(X[:, [names.index(n) for n in model.features]])
-    return lone_serves(assemble(chosen, poses.t, lo, stops, cuts), chosen, stops, cuts)
+    log_odds = model.log_odds(X[:, [names.index(n) for n in model.features]])
+    found = assemble(chosen, poses.t, log_odds, stops, cuts)
+    return lone_serves(found, chosen, stops, cuts)
 
 
 def train(plan: list[dict]) -> tuple[Model, str]:
@@ -396,6 +415,7 @@ def train(plan: list[dict]) -> tuple[Model, str]:
 
 
 def write_csv(path: Path | str, found: list[Rally]) -> None:
+    """The rallies, one row each, numbered from 1."""
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="") as f:
         w = csv.writer(f)
