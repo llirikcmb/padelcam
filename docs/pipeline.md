@@ -39,8 +39,9 @@ the five matches are in `configs/`.
 - Identity: offline, the roster's segments are relabelled by an exact
   decode that keeps overlapping segments apart, lets clear appearance
   override position, keeps labels from teleporting (except across edit
-  cuts) and applies the rules of the serve: receivers keep their sides,
-  a pair's server holds for the game. Code: `padelcam.players`,
+  cuts) and applies the serving and receiving order: one player serves
+  a whole game, and each receiver takes the serve on the same side for
+  a whole set. Code: `padelcam.players`,
   `appearance`, `identity`, `serves`, `cuts`.
 
 Output: positions in metres per frame, a handover log, and with
@@ -65,7 +66,8 @@ Code: `padelcam.ball`.
 - Hitter: the smallest player box at the ball; the pose decides when
   players of both halves are at it.
 - Features: ball motion, wrist and arm swing over three frames (pose
-  crops, GPU), the serve formation, and the click of the ball when the
+  crops, GPU), the serve formation (server behind the service line,
+  partner at the net), and the sound of the ball on the racket when the
   recording has sound.
 - Gradient-boosted trees score the candidates; a chain decoder picks
   the hits: the pairs take turns, opening a rally costs more.

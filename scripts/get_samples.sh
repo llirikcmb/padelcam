@@ -23,6 +23,8 @@
 # Championships 2024 final broadcast (replays and close-ups, 2 h), for the
 # optional main-view filter.
 #
+# Names as arguments fetch only those (`scripts/get_samples.sh match_a`).
+#
 # Video only, H.264 when YouTube offers it, so OpenCV decodes it with the
 # stock FFmpeg; the sound of the matches hits are measured on goes to a
 # separate <name>.audio.m4a (the hit model can use the click of the ball).
@@ -40,8 +42,14 @@ else
     YTDLP="uvx yt-dlp"
 fi
 
+ONLY=" $* "
+want() {
+    [ "$ONLY" = "  " ] || case $ONLY in *" $1 "*) true ;; *) false ;; esac
+}
+
 get() {
     name=$1
+    want "$name" || return 0
     id=$2
     out="$DEST/$name.mp4"
     if [ -f "$out" ] && [ ! -f "$out.part" ]; then
@@ -57,6 +65,7 @@ get() {
 
 get_audio() {
     name=$1
+    want "$name" || return 0
     id=$2
     out="$DEST/$name.audio.m4a"
     if [ -f "$out" ] && [ ! -f "$out.part" ]; then

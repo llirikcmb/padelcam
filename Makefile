@@ -5,7 +5,15 @@ SHELL := /bin/sh
 help: ## show this help
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-16s %s\n", $$1, $$2}'
 
-samples: ## download the match recordings from YouTube into data/samples/ (about 10 GB)
+setup: ## install, download match A and the trained models: all that `make demo` needs
+	uv sync
+	scripts/get_samples.sh match_a
+	scripts/get_models.sh
+
+demo: ## every stage on 5 minutes of match A (25:00-30:00); rallies in data/rallies/
+	$(MAKE) track ball cuts players hit-candidates poses rallies MATCH=match_a START=1500 DURATION=300
+
+samples: ## download the match recordings from YouTube into data/samples/ (about 4 GB)
 	scripts/get_samples.sh
 
 models: ## download the trained models into models/ and check their checksums
@@ -85,4 +93,4 @@ test: ## run the test suite
 lint: ## ruff check and format check
 	uv run ruff check . && uv run ruff format --check .
 
-.PHONY: help samples models labels probe calibrate fit drift track ball cuts players hit-candidates hits poses rallies test lint
+.PHONY: help setup demo samples models labels probe calibrate fit drift track ball cuts players hit-candidates hits poses rallies test lint
