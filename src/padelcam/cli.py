@@ -803,13 +803,18 @@ def _rallies(args) -> int:
     )
     cfg = config.load(args.court)
     hom, lens = cfg.homography(), cfg.lens_model()
+    times = [r[1] for r in rows]
     stops = rallies.net_stops(
-        track, [r[1] for r in rows], lambda xy: hom.to_metres(lens.undistort(xy)), fps
+        track, times, lambda xy: hom.to_metres(lens.undistort(xy)), fps
     )
     found = rallies.assemble(chosen, p.t, lo, stops, cuts)
+    found = rallies.lone_serves(
+        found, chosen, lambda c: rallies.serve_flight(c, track, times, p), stops, cuts
+    )
     kept = [c for r in found for c in r.hits]
     print(
-        f"{len(found)} rallies ({sum(r.end_by == 'net' for r in found)} end at the net), "
+        f"{len(found)} rallies ({sum(r.end_by == 'net' for r in found)} end at the net, "
+        f"{sum(len(r.hits) == 1 for r in found)} of one serve), "
         f"{len(kept)} of {len(chosen)} hits in them "
         f"({'picture and sound' if kind == 'audio' else 'picture only'})"
     )

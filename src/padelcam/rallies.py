@@ -23,6 +23,18 @@ falls at the net and stays there. Edited uploads jump from the end of
 one point to the next serve: an edit cut ends a rally and the pose
 windows stop at it. Hits outside every rally are balls
 knocked about between points and are dropped.
+
+Except a lone serve: a fault into the net or out ends the point before
+the players move, so no stretch is in play. A hit from the serve
+formation that no rally took is a one-serve rally when the ball flies
+off like a serve. Before serving, players bounce the ball off the
+floor with the hand or the racket: it stays at the player, below the
+elbows. A served ball leaves fast: from the far server it is soon
+several of the player's heights away in the picture; from the near
+one it flies away from the camera and so mostly up in the picture,
+above the head. Only the unbroken path from the hit counts: after a
+bounce the track can jump to a reflection or a ball on the next
+court.
 """
 
 from __future__ import annotations
@@ -44,6 +56,7 @@ PLAYERS = ("P1", "P2", "P3", "P4")
 # COCO key points
 NOSE, L_SH, R_SH, L_HIP, R_HIP = 0, 5, 6, 11, 12
 L_KNEE, R_KNEE, L_ANKLE, R_ANKLE, L_WRIST, R_WRIST = 13, 14, 15, 16, 9, 10
+L_ELBOW, R_ELBOW = 7, 8
 
 STEP_S = 0.25  # pose samples this far apart
 SPEED_S = 1.0  # a player's speed over this span
@@ -63,6 +76,13 @@ NET_STAY_M = 1.5
 NET_SETTLE_S = 0.5
 NET_EARLY_S = 0.2  # the end is put this long before it
 END_TOL_S = 2.5  # a start or end this close to the labelled one is right
+# a lone serve (see the module text)
+SERVE_REACH = 3.0  # far server: box heights the ball gets from the box centre
+SERVE_RISE = 0.3  # near server: box heights the ball rises above the elbows
+SERVE_FROM_S, SERVE_TO_S = 0.3, 1.0  # the reach is taken over this, the rise to the end
+SERVE_STEP = 0.45  # the path breaks at a step over this many box heights a frame
+SERVE_JUMP = 0.9  # or over this many at all
+SERVE_CLEAR_S = 3.0  # not this soon before a rally (its own serve's lead-up)
 
 
 @dataclass
@@ -352,7 +372,7 @@ class Rally:
     start: float
     end: float
     hits: list[Candidate]
-    end_by: str  # "net" or "last hit"
+    end_by: str  # "net", "last hit" or "serve"
 
 
 def assemble(
@@ -388,6 +408,75 @@ def assemble(
             taken.update(map(id, r))
             out.append(Rally(r[0].t, end, r, by))
     return out
+
+
+def serve_flight(c: Candidate, track, times, poses: Poses) -> bool:
+    """Whether the ball leaves `c`'s hitter like a served ball: `track`
+    is the ball track, `times` its seconds (see the module text)."""
+    k0, t0 = c.event.k, times[c.event.k]
+    x0, y0, x1, y1 = c.hitter.box
+    h = y1 - y0
+    if not c.hitter.near:
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        d = [
+            np.hypot(q.x - cx, q.y - cy)
+            for k in range(k0 + 1, len(track))
+            if t0 + SERVE_FROM_S < times[k] <= t0 + SERVE_TO_S
+            and (q := track[k]) is not None
+            and q.kind == "seen"
+        ]
+        return bool(d) and max(d) > SERVE_REACH * h
+    top, (px, py, pk) = None, (c.event.x, c.event.y, k0)
+    for k in range(k0 + 1, len(track)):
+        if times[k] > t0 + SERVE_TO_S:
+            break
+        q = track[k]
+        if q is None or q.kind != "seen":
+            continue
+        if np.hypot(q.x - px, q.y - py) > min(SERVE_STEP * (k - pk), SERVE_JUMP) * h:
+            break
+        top = q.y if top is None else min(top, q.y)
+        px, py, pk = q.x, q.y, k
+    if top is None:
+        return False
+    j = int(np.argmin(np.abs(poses.t - t0)))
+    kp = poses.K[j, PLAYERS.index(c.hitter.name)]
+    elbows = kp[[L_ELBOW, R_ELBOW]]
+    elbows = elbows[elbows[:, 2] > 0.3]
+    ref = elbows[:, 1].mean() if len(elbows) else y0 + 0.3 * h
+    return (ref - top) > SERVE_RISE * h
+
+
+def lone_serves(
+    found: list[Rally],
+    chosen: list[Candidate],
+    served,
+    stops: list[float] = (),
+    cuts: list[float] = (),
+) -> list[Rally]:
+    """`found` with a one-serve rally for each hit from the serve
+    formation that no rally took, is not just before or in one, and
+    `served(c)` (the ball flies off like a serve)."""
+    taken = {id(c) for r in found for c in r.hits}
+    out = list(found)
+    for c in chosen:
+        if (
+            id(c) in taken
+            or c.hitter is None
+            or c.features.get("formation", 0.0) < 0.5
+            or any(r.start - SERVE_CLEAR_S <= c.t <= r.end + 0.5 for r in out)
+            or not served(c)
+        ):
+            continue
+        s = next((x for x in stops if c.t + 0.1 < x < c.t + RALLY_GAP_S), None)
+        end, by = (
+            (max(s - NET_EARLY_S, c.t), "net")
+            if s is not None
+            else (c.t + TAIL_S, "serve")
+        )
+        end = min([end, *(x for x in cuts if x > c.t)])
+        out.append(Rally(c.t, end, [c], by))
+    return sorted(out, key=lambda r: r.start)
 
 
 def truth(path: Path | str, t0: float, t1: float) -> list[tuple[float, float, bool]]:
