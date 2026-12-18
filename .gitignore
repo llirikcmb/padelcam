@@ -16,10 +16,15 @@ htmlcov/
 .env
 .envrc
 
-# Footage, labels, models and outputs are never committed: the videos are
-# third-party (YouTube, broadcast rights), the labels are fetched from Zenodo,
-# the models are built on the machine. scripts/get_*.sh recreate data/.
-data/
+# Footage, models and outputs are never committed: the videos are
+# third-party (YouTube, broadcast rights), the trained models are release
+# files (scripts/get_models.sh, checksums in configs/models.sha256).
+# Our hand labels (data/labels/) are committed; their pre-review backups
+# are not.
+data/*
+!data/labels/
+data/labels/*.orig.csv
+data/labels/*.side.txt
 models/
 *.mp4
 *.mkv

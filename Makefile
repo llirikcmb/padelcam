@@ -8,6 +8,9 @@ help: ## show this help
 samples: ## download the match recordings from YouTube into data/samples/ (about 10 GB)
 	scripts/get_samples.sh
 
+models: ## download the trained models into models/ and check their checksums
+	scripts/get_models.sh
+
 labels: ## download the PadelTracker100 labels from Zenodo into data/padeltracker100/ (70 MB)
 	scripts/get_labels.sh
 
@@ -82,4 +85,4 @@ test: ## run the test suite
 lint: ## ruff check and format check
 	uv run ruff check . && uv run ruff format --check .
 
-.PHONY: help samples labels probe calibrate fit drift track ball cuts players hit-candidates hits poses rallies test lint
+.PHONY: help samples models labels probe calibrate fit drift track ball cuts players hit-candidates hits poses rallies test lint
