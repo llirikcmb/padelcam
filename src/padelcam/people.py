@@ -1,16 +1,16 @@
-"""The offline pipeline in two stages.
+"""People: the first stage, `padelcam track`.
 
-Stage 1, `track`: recording -> detections -> tracks, at `processing_fps`.
-This is the slow, GPU-bound part and runs once per recording; its output
-goes to a tracks file (`write_tracks` / `read_tracks`, JSON lines). Given
-the clean plate, it also describes what each confident box looks like
-(padelcam.appearance) while the frame is decoded anyway; descriptors go to
-a sidecar `<tracks>.app.npz`, 80 bytes a box.
+Recording -> detections -> tracks, at `processing_fps`. This is the slow,
+GPU-bound part and runs once per recording; its output goes to a tracks
+file (`write_tracks` / `read_tracks`, JSON lines). Given the clean plate,
+it also describes what each confident box looks like (padelcam.appearance)
+while the frame is decoded anyway; descriptors go to a sidecar
+`<tracks>.app.npz`, 80 bytes a box.
 
-Stage 2, `padelcam.players.assign`: tracks -> the four players and their
-floor positions. Pure geometry, seconds for a match, rerun freely while
-tuning. Nothing here touches the GPU except through the detector protocol,
-so tests run stage 1 with a fake detector.
+Which of these people are the four players is padelcam.players, from the
+stored tracks: pure geometry, seconds for a match, rerun freely while
+tuning. Nothing here touches the GPU except through the detector
+protocol, so tests run this stage with a fake detector.
 """
 
 from __future__ import annotations

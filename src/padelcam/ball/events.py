@@ -26,6 +26,13 @@ from dataclasses import dataclass
 import numpy as np
 
 from padelcam.ball.track import BallPoint as Point
+from padelcam.court import NET_Y
+
+# the ball meets the net (net_stops): a break in its path this near the
+# net line, with every point after it for NET_SETTLE_S this near too (or none)
+NET_BAND_M = 0.7
+NET_STAY_M = 1.5
+NET_SETTLE_S = 0.5
 
 RMS_PX = 2.0  # a piece fits its quadratic this well
 MAX_PX = 5.0  # and no point is further off than this
@@ -188,3 +195,25 @@ def events(track: list[Point | None], fps: float) -> list[Event]:
             )
         )
     return sorted(out, key=lambda e: e.k)
+
+
+def net_stops(track, times, ground, fps: float) -> list[float]:
+    """Times the ball meets the net and stays there: a break in its path
+    within NET_BAND_M of the net line, over the court, with every point
+    of the next NET_SETTLE_S within NET_STAY_M of it (or none: it fell).
+    `ground(xy_px)` maps image pixels to court metres."""
+    seen = [(times[k], p) for k, p in enumerate(track) if p is not None]
+    if not seen:
+        return []
+    ts = np.array([t for t, _ in seen])
+    g = ground(np.array([[p.x, p.y] for _, p in seen], float))
+    out = []
+    for e in events(track, fps):
+        x, y = ground(np.array([[e.x, e.y]], float))[0]
+        if abs(y - NET_Y) > NET_BAND_M or not -0.5 <= x <= 10.5:
+            continue
+        te = times[e.k]
+        after = (ts > te) & (ts <= te + NET_SETTLE_S)
+        if np.all(np.abs(g[after, 1] - NET_Y) <= NET_STAY_M):
+            out.append(float(te))
+    return sorted(set(out))

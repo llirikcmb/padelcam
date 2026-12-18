@@ -83,6 +83,27 @@ def frames(
         cap.release()
 
 
+SEEK_FRAMES = 1500  # further ahead than this, seeking beats decoding through
+
+
+def frames_at(path: Path | str, wanted: list[int]) -> Iterator[tuple[int, np.ndarray]]:
+    """(frame, image) for the wanted frames, in order, read straight
+    through (a seek costs about as much as decoding a hundred frames)."""
+    cap = cv2.VideoCapture(str(path))
+    pos = None
+    for f in wanted:
+        if pos is None or f < pos or f - pos > SEEK_FRAMES:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, f)
+            pos = f
+        while pos < f and cap.grab():
+            pos += 1
+        ok, im = cap.read()
+        pos += 1
+        if ok:
+            yield f, im
+    cap.release()
+
+
 def still(path: Path | str, at_s: float) -> np.ndarray:
     """One frame at `at_s` seconds, for the calibration editor."""
     for fr in frames(path, start_s=at_s):

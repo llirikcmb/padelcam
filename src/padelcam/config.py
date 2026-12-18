@@ -82,7 +82,7 @@ class DetectorConfig(BaseModel):
     backend: str = "ultralytics"  # key in padelcam.detect.DETECTORS
     # yolo11s: the far players are 80 to 100 px tall and yolo11n loses them
     # about twice as often (measured on match A, docs/measurements.md).
-    model: str = "models/yolo11s.pt"  # downloaded by ultralytics if missing
+    model: str = "models/yolo11s.pt"  # `make models` downloads it
     # Players far from a back-wall camera are about 90 px tall at 1080p;
     # 960 keeps them well above the size YOLO11n starts missing people at.
     imgsz: int = Field(default=960, ge=320)

@@ -42,22 +42,22 @@ fit: ## refine the rough points from the court lines, write configs/court_$(MATC
 drift: ## court lines every 10 minutes of $(MATCH) against its calibration
 	uv run padelcam drift data/samples/$(MATCH).mp4 --court configs/court_$(MATCH).json
 
-track: ## stage 1 on data/samples/$(MATCH).mp4 from START for DURATION seconds (GPU)
+track: ## stage 1, people, on data/samples/$(MATCH).mp4 from START for DURATION seconds (GPU)
 	@mkdir -p data/tracks data/cal
 	uv run padelcam track data/samples/$(MATCH).mp4 --out data/tracks/$(MATCH)_$(START).jsonl \
 	  --start $(START) --duration $(DURATION) --plate data/cal/$(MATCH)_plate.png
 
-ball: ## ball candidates on data/samples/$(MATCH).mp4 from START for DURATION seconds (GPU)
+ball: ## stage 2, ball candidates, on data/samples/$(MATCH).mp4 from START for DURATION seconds (GPU)
 	@mkdir -p data/ball
 	uv run padelcam ball data/samples/$(MATCH).mp4 --out data/ball/$(MATCH)_$(START).jsonl \
 	  --start $(START) --duration $(DURATION)
 
-cuts: ## edit cuts (jumps in time) in that stretch, for stage 2
+cuts: ## stage 3, edit cuts (jumps in time) in that stretch
 	@mkdir -p data/cuts
 	uv run padelcam cuts data/samples/$(MATCH).mp4 --out data/cuts/$(MATCH)_$(START).json \
 	  --start $(START) --duration $(DURATION)
 
-players: ## stage 2: players, positions and the debug video for that stretch
+players: ## stage 4, players, positions and the debug video for that stretch
 	uv run padelcam players data/tracks/$(MATCH)_$(START).jsonl --court configs/court_$(MATCH).json \
 	  --cuts data/cuts/$(MATCH)_$(START).json \
 	  --positions data/positions/$(MATCH)_$(START).jsonl \
@@ -67,22 +67,22 @@ players: ## stage 2: players, positions and the debug video for that stretch
 AUDIO_match_a = --audio data/samples/match_a.audio.m4a
 AUDIO_match_c = --audio data/samples/match_c.audio.m4a
 AUDIO_match_d = --audio data/samples/match_d.audio.m4a
-hit-candidates: ## stage 3: ball path breaks, hitter, pose and sound for that stretch (GPU)
+hit-candidates: ## stage 5, ball path breaks, hitter, pose and sound for that stretch (GPU)
 	@mkdir -p data/hits
 	uv run padelcam hit-candidates data/ball/$(MATCH)_$(START).jsonl \
 	  --tracks data/tracks/$(MATCH)_$(START).jsonl --court configs/court_$(MATCH).json \
 	  --positions data/positions/$(MATCH)_$(START).jsonl $(AUDIO_$(MATCH)) \
 	  --out data/hits/$(MATCH)_$(START).jsonl
 
-hits: ## stage 3b: the hits of that stretch (needs models/hits.pkl from `padelcam hits-train`)
+hits: ## the hits of that stretch alone, to measure them (needs models/hits.pkl from `padelcam hits-train`)
 	uv run padelcam hits data/hits/$(MATCH)_$(START).jsonl --out data/hits/$(MATCH)_$(START).csv
 
-poses: ## stage 4: every player's pose four times a second through that stretch (GPU)
+poses: ## stage 6, every player's pose four times a second through that stretch (GPU)
 	@mkdir -p data/poses
 	uv run padelcam poses data/positions/$(MATCH)_$(START).jsonl --video data/samples/$(MATCH).mp4 \
 	  --out data/poses/$(MATCH)_$(START).npz
 
-rallies: ## stage 4b: rallies and their hits (needs models/inplay.pkl from `padelcam rallies-train`)
+rallies: ## stage 7, rallies and their hits (needs models/inplay.pkl from `padelcam rallies-train`)
 	uv run padelcam rallies data/hits/$(MATCH)_$(START).jsonl --poses data/poses/$(MATCH)_$(START).npz \
 	  --cuts data/cuts/$(MATCH)_$(START).json \
 	  --out data/rallies/$(MATCH)_$(START).csv --hits-out data/rallies/$(MATCH)_$(START)_hits.csv

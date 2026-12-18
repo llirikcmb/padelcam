@@ -27,6 +27,7 @@ and may leave a few seconds unlabelled.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
@@ -62,11 +63,6 @@ def change(prev: np.ndarray, cur: np.ndarray) -> tuple[float, float]:
     h, w = m.shape[0] // gh, m.shape[1] // gw
     cells = m[: h * gh, : w * gw].reshape(gh, h, gw, w).mean(axis=(1, 3))
     return float(m.mean()), float(np.mean(cells > CELL_SHARE))
-
-
-def change_share(prev: np.ndarray, cur: np.ndarray) -> tuple[float, float]:
-    """change() between two full-size BGR frames."""
-    return change(_small(prev), _small(cur))
 
 
 def find(
@@ -114,3 +110,26 @@ def frame_starts(times: Sequence[float], cuts: Iterable[float]) -> set[int]:
         if 0 < i < len(t):
             out.add(i)
     return out
+
+
+def save(
+    path: Path | str,
+    cuts: list[float],
+    video: Path | str,
+    start: float,
+    end: float | None,
+) -> None:
+    """`padelcam cuts` output: the cut times with where they were looked for."""
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    rec = {
+        "video": str(video),
+        "start": start,
+        "end": end,
+        "cuts": [round(t, 3) for t in cuts],
+    }
+    Path(path).write_text(json.dumps(rec, indent=1) + "\n")
+
+
+def load(path: Path | str | None) -> list[float]:
+    """Cut times from `padelcam cuts` output; none without a file."""
+    return json.loads(Path(path).read_text())["cuts"] if path else []

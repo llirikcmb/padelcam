@@ -46,9 +46,13 @@ from pathlib import Path
 
 import numpy as np
 
+from padelcam import pose, trees
 from padelcam.ball.events import Event
 from padelcam.ball.track import BallPoint
-from padelcam.serves import MATE_DEPTH_M, NET_Y, RECEIVER_DEPTH_M, SERVER_DEPTH_M
+from padelcam.court import NET_Y
+from padelcam.pose import SHOULDERS, WRISTS
+from padelcam.serves import MATE_DEPTH_M, RECEIVER_DEPTH_M, SERVER_DEPTH_M
+from padelcam.video import frames_at
 
 REACH = 0.5  # box heights around a box that still count as at the player
 MIN_GAP_S = 0.4
@@ -56,14 +60,19 @@ RALLY_GAP_S = 2.5
 DRIBBLE_S = 1.2  # a pre-serve bounce this long before
 VERTICAL = 0.3  # |vx| / |v| at most, for a vertical bounce
 SLOPE_S = 0.25  # window for approach / recede rates
-WRISTS = (9, 10)  # COCO key points: left and right wrist
 FORMATION_S = 0.6
 SWING_S = 0.1  # the pose is read this long before and after the event too
 STEPS = (-1, 0, 1)
-SHOULDERS = (5, 6)  # COCO: left and right shoulder, same order as WRISTS
 KEY_CONF = 0.3
 BACK_S = 1.0  # how far back a ball that reappears is followed
 BACK_POINTS = 6  # seen points after it reappears, for the arc
+# how the ball leaves the hitter (serve_flight)
+FLIGHT_FROM_S, FLIGHT_TO_S = (
+    0.3,
+    1.0,
+)  # the reach is taken over this, the rise to the end
+FLIGHT_STEP = 0.45  # the path breaks at a step over this many box heights a frame
+FLIGHT_JUMP = 0.9  # or over this many at all
 
 FEATURES = [
     "rel_y",  # ball height in the box: 0 head, 1 feet
@@ -350,36 +359,6 @@ def features(
         c.features = f
 
 
-def _crop_pose(model, im, box):
-    """COCO key points (x, y, confidence; frame pixels) of the player in
-    `box`, or None."""
-    import cv2
-
-    H, W = im.shape[:2]
-    x1, y1, x2, y2 = box
-    h = y2 - y1
-    pad = 0.6 * h
-    cx0, cy0 = max(0, int(x1 - pad)), max(0, int(y1 - pad))
-    cx1, cy1 = min(W, int(x2 + pad)), min(H, int(y2 + 0.2 * h))
-    crop = im[cy0:cy1, cx0:cx1]
-    if crop.size == 0 or h <= 0:
-        return None
-    s = 256.0 / h
-    crop = cv2.resize(crop, None, fx=s, fy=s)
-    r = model.predict(crop, imgsz=max(crop.shape[:2]) // 32 * 32 + 32, verbose=False)[0]
-    if r.keypoints is None or len(r.boxes) == 0:
-        return None
-    boxes = r.boxes.xyxy.cpu().numpy() / s + [cx0, cy0, cx0, cy0]
-    iou = [_iou(bx, box) for bx in boxes]
-    j = int(np.argmax(iou))
-    if iou[j] < 0.3:
-        return None
-    kp = r.keypoints.data.cpu().numpy()[j].copy()
-    kp[:, 0] = kp[:, 0] / s + cx0
-    kp[:, 1] = kp[:, 1] / s + cy0
-    return kp
-
-
 _POSE = (
     "wrist",
     "wrist_seen",
@@ -430,29 +409,6 @@ def _pose_features(c: Candidate) -> dict[str, float]:
     return f
 
 
-SEEK_FRAMES = 1500  # further ahead than this, seeking beats decoding through
-
-
-def _frames(video: Path | str, wanted: list[int]):
-    """(frame, image) for the wanted frames, in order, read straight
-    through (a seek costs about as much as decoding a hundred frames)."""
-    import cv2
-
-    cap = cv2.VideoCapture(str(video))
-    pos = None
-    for f in wanted:
-        if pos is None or f < pos or f - pos > SEEK_FRAMES:
-            cap.set(cv2.CAP_PROP_POS_FRAMES, f)
-            pos = f
-        while pos < f and cap.grab():
-            pos += 1
-        ok, im = cap.read()
-        pos += 1
-        if ok:
-            yield f, im
-    cap.release()
-
-
 def add_pose(
     cands: list[Candidate],
     video: Path | str,
@@ -488,9 +444,9 @@ def add_pose(
     if not jobs:
         return
     model = YOLO(str(model_path))
-    for frame, im in _frames(video, sorted(jobs)):
+    for frame, im in frames_at(video, sorted(jobs)):
         for c, pl, s_, box in jobs[frame]:
-            kp = _crop_pose(model, im, box)
+            kp = pose.crop(model, im, box)
             if kp is not None:
                 c.pose.setdefault(pl.name, {})[s_] = (kp, box[3] - box[1])
     for c in cands:
@@ -516,14 +472,6 @@ def add_pose(
     features(cands, track, frames, positions, fps)
 
 
-def _iou(a, b) -> float:
-    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
-    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
-    inter = ix * iy
-    ua = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
-    return inter / ua if ua > 0 else 0.0
-
-
 @dataclass
 class Decoder:
     """Prices of the chain decoder, in log-odds."""
@@ -547,21 +495,10 @@ class Model:
     def fit(
         cls, X: np.ndarray, y: np.ndarray, features: list[str], decoder: Decoder
     ) -> Model:
-        from sklearn.ensemble import HistGradientBoostingClassifier
-
-        est = HistGradientBoostingClassifier(
-            max_depth=3,
-            learning_rate=0.05,
-            max_iter=200,
-            l2_regularization=1.0,
-            min_samples_leaf=20,
-            random_state=0,
-        ).fit(X, y)
-        return cls(features, est, decoder)
+        return cls(features, trees.classifier().fit(X, y), decoder)
 
     def log_odds(self, X: np.ndarray) -> np.ndarray:
-        p = np.clip(self.est.predict_proba(X)[:, 1], 1e-4, 1 - 1e-4)
-        return np.log(p / (1 - p))
+        return trees.log_odds(self.est, X, 1e-4)
 
 
 def save_models(path: Path | str, models: dict[str, Model]) -> None:
@@ -637,21 +574,27 @@ TOL_S = 0.3  # a reported hit this close to a hand-labelled one is right
 TARGET_S = 0.2  # for training: the candidate nearest a labelled hit, this close
 
 
-def load_labels(path: Path | str) -> tuple[list[float], list[tuple[float, float]]]:
-    """tools/hit_labeler.py output: hit times, and (first hit, end) of
-    each rally the labels close."""
+def load_labels(
+    path: Path | str,
+) -> tuple[list[float], list[tuple[float, float, bool]]]:
+    """tools/hit_labeler.py output: the hit times, and (first hit, end,
+    closed) of each rally; one the labels leave open ends a second after
+    its last hit."""
     import csv
 
-    hits_t, spans, first = [], [], None
+    hits_t, spans, first, last = [], [], None, None
     with open(path) as f:
         for r in csv.DictReader(f):
             t = float(r["t"])
             if r["kind"] == "hit":
                 hits_t.append(t)
                 first = t if first is None else first
+                last = t
             elif first is not None:
-                spans.append((first, t))
+                spans.append((first, t, True))
                 first = None
+    if first is not None:
+        spans.append((first, last + 1.0, False))
     return sorted(hits_t), spans
 
 
@@ -728,3 +671,178 @@ def load(path: Path | str) -> tuple[dict, list[Candidate]]:
                 )
             )
     return header, out
+
+
+def serve_flight(c: Candidate, track, times) -> tuple[float, float]:
+    """How the ball leaves `c`'s hitter, in heights of the hitter's box:
+    its farthest point from the box centre FLIGHT_FROM_S to FLIGHT_TO_S
+    after the hit, and how far it rises above the elbows (from the pose
+    at the hit, else a third of the way down the box) on its unbroken
+    path. `track` is the ball track, `times` its seconds. -9 for a ball
+    not seen."""
+    k0, t0 = c.event.k, times[c.event.k]
+    x0, y0, x1, y1 = c.hitter.box
+    h = y1 - y0
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    reach, top, (px, py, pk) = -9.0, None, (c.event.x, c.event.y, k0)
+    broken = False
+    for k in range(k0 + 1, len(track)):
+        if times[k] > t0 + FLIGHT_TO_S:
+            break
+        q = track[k]
+        if q is None or q.kind != "seen":
+            continue
+        if times[k] > t0 + FLIGHT_FROM_S:
+            reach = max(reach, float(np.hypot(q.x - cx, q.y - cy)) / h)
+        jump = (
+            np.hypot(q.x - px, q.y - py) > min(FLIGHT_STEP * (k - pk), FLIGHT_JUMP) * h
+        )
+        broken = broken or jump
+        if not broken:
+            top = q.y if top is None else min(top, q.y)
+            px, py, pk = q.x, q.y, k
+    if top is None:
+        return reach, -9.0
+    kp = c.pose.get(c.hitter.name, {}).get(0, (None,))[0]
+    elbows = np.zeros((0, 3)) if kp is None else kp[[pose.L_ELBOW, pose.R_ELBOW]]
+    elbows = elbows[elbows[:, 2] > 0.3]
+    ref = elbows[:, 1].mean() if len(elbows) else y0 + 0.3 * h
+    return reach, float(ref - top) / h
+
+
+def build(
+    ball: Path | str,
+    court: Path | str,
+    tracks: Path | str,
+    positions: Path | str,
+    video: Path | str,
+    pose_weights: Path | str,
+    sound: Path | str | None = None,
+) -> tuple[dict, list[Candidate], dict[str, float]]:
+    """What `padelcam hit-candidates` writes: a header and the candidates
+    with their features, from the ball candidates, the court, the people
+    tracks and the players' positions; the pose from `video`, the sound
+    from `sound` if given. Also seconds spent per part."""
+    import time
+
+    from padelcam import audio, config
+    from padelcam.ball.detect import read_candidates
+    from padelcam.ball.events import events, net_stops
+    from padelcam.ball.reject import rejector
+    from padelcam.ball.track import ball_track
+
+    t0 = time.perf_counter()
+    ball_header, rows = read_candidates(ball)
+    fps = ball_header["fps"]
+    frames = [r[0] for r in rows]
+    times = [r[1] for r in rows]
+    track = ball_track(
+        [r[2] for r in rows], fps, rejector(fps, Path(court), Path(tracks), frames)
+    )
+    pos = load_positions(positions)
+    cands = candidates(events(track, fps), track, frames, times, pos, fps)
+    t1 = time.perf_counter()
+    add_pose(cands, video, pose_weights, track, frames, pos, fps)
+    t2 = time.perf_counter()
+    # for `padelcam rallies`: how the ball leaves each hitter, and where
+    # it stops at the net
+    for c in cands:
+        if c.hitter is not None:
+            reach, rise = serve_flight(c, track, times)
+            c.features.update(serve_reach=reach, serve_rise=rise)
+    cfg = config.load(Path(court))
+    hom, lens = cfg.homography(), cfg.lens_model()
+    stops = net_stops(track, times, lambda xy: hom.to_metres(lens.undistort(xy)), fps)
+    header = {
+        "ball": str(ball),
+        "video": str(video),
+        "fps": fps,
+        "audio": None,
+        "net_stops": [round(x, 3) for x in stops],
+    }
+    if sound is not None and times:
+        lag = audio.tag(cands, sound, times[0], times[-1])
+        if lag is not None:
+            header["audio"] = {"source": str(sound), "delay_s": lag}
+    took = {"path": t1 - t0, "pose": t2 - t1, "rest": time.perf_counter() - t2}
+    return header, cands, took
+
+
+def choose(
+    cands: list[Candidate], header: dict, model_path: Path | str, no_audio: bool
+) -> tuple[list[Candidate], str]:
+    """The decoded hits, and which model chose them: "audio" where the
+    candidates have sound and it is not turned off, else "video"."""
+    models = load_models(model_path)
+    kind = (
+        "audio"
+        if header.get("audio") and not no_audio and "audio" in models
+        else "video"
+    )
+    m = models[kind]
+    return decode(cands, m.log_odds(matrix(cands, m.features)), m.decoder), kind
+
+
+def train(plan: list[dict]) -> tuple[dict[str, Model], list[str]]:
+    """The "video" and "audio" models from a plan of {candidates, labels}
+    windows; the second model only from windows that have sound. Also a
+    line of report per model."""
+    from padelcam import audio
+
+    sets = []
+    for s in plan:
+        _, cands = load(s["candidates"])
+        hit_t, _ = load_labels(s["labels"])
+        sets.append((cands, targets(cands, hit_t)))
+    names = {"video": FEATURES, "audio": FEATURES + audio.FEATURES}
+    decoders = {"video": Decoder(bias=-2.5), "audio": Decoder(bias=-2.75)}
+    models, report = {}, []
+    for kind, feats in names.items():
+        use = [(c, y) for c, y in sets if c and all(f in c[0].features for f in feats)]
+        if not use:
+            report.append(f"{kind}: no candidates with these features, skipped")
+            continue
+        X = np.vstack([matrix(c, feats) for c, _ in use])
+        y = np.concatenate([y for _, y in use])
+        models[kind] = Model.fit(X, y, feats, decoders[kind])
+        report.append(
+            f"{kind}: {len(use)} windows, {int(y.sum())} hits of {len(y)} candidates"
+        )
+    return models, report
+
+
+def write_csv(path: Path | str, chosen: list[Candidate], rally_of=None) -> None:
+    """The hits, one row each; with `rally_of` (id of a candidate -> rally
+    number) a rally column too."""
+    import csv
+
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(
+            ["frame", "t", "player", "half", "x", "y"]
+            + (["rally"] if rally_of is not None else [])
+        )
+        for c in chosen:
+            w.writerow(
+                [
+                    c.frame,
+                    f"{c.t:.3f}",
+                    c.hitter.name,
+                    "near" if c.hitter.near else "far",
+                    round(c.event.x),
+                    round(c.event.y),
+                ]
+                + ([rally_of[id(c)]] if rally_of is not None else [])
+            )
+
+
+def score_text(chosen: list[Candidate], labels: Path | str) -> str:
+    """Recall and precision against hand labels, as a line of text."""
+    hit_t, _ = load_labels(labels)
+    right, reported, labelled = score(chosen, hit_t)
+    return (
+        f"within {TOL_S} s: recall {right}/{labelled} "
+        f"{100 * right / max(labelled, 1):.1f} %, precision {right}/{reported} "
+        f"{100 * right / max(reported, 1):.1f} %"
+    )

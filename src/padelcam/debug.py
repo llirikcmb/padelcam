@@ -86,3 +86,38 @@ def draw_hud(frame: np.ndarray, text: str) -> None:
         2,
         cv2.LINE_AA,
     )
+
+
+def write_video(path, video, rows, assigned, geo, header) -> None:
+    """The stretch of `video` the tracks cover at 720p, with the court,
+    the players, the other people, a minimap and the time drawn on.
+    `rows` are (frame, t, tracks) from the tracks file and `header` its
+    header; `assigned` the players per row."""
+    from padelcam import video as vid
+
+    by_frame = {index: (tracks, a) for (index, _, tracks), a in zip(rows, assigned)}
+    writer = cv2.VideoWriter(
+        str(path),
+        cv2.VideoWriter_fourcc(*"mp4v"),
+        header["processing_fps"],
+        (1280, 720),
+    )
+    step = max(1, round(header["fps"] / header["processing_fps"]))
+    first, last = rows[0][0], rows[-1][0]
+    for fr in vid.frames(
+        video,
+        step=step,
+        start_s=first / header["fps"],
+        end_s=(last + 1) / header["fps"],
+    ):
+        if fr.index not in by_frame:
+            continue
+        tracks, a = by_frame[fr.index]
+        chosen = {c.track.id for c in a.values()}
+        frame = fr.image
+        draw_court(frame, geo.hom, geo.lens)
+        draw_players(frame, a, [t for t in tracks if t.id not in chosen])
+        draw_minimap(frame, a)
+        draw_hud(frame, f"{fr.t_s:7.2f}s  players {len(a)}  people {len(tracks)}")
+        writer.write(cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_AREA))
+    writer.release()

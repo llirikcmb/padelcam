@@ -123,3 +123,18 @@ def features(o: Onsets, times: np.ndarray, lag: float) -> np.ndarray:
         cnt.append(float((c > BUSY_LEVEL).sum()))
     bgl = np.log1p(np.asarray(bg))
     return np.c_[click, near, lag_out, sharp, bgl, sharp - bgl, cnt]
+
+
+def tag(cands, source: Path | str, start_s: float, end_s: float) -> float | None:
+    """Add the sound FEATURES to each candidate (anything with .t and
+    .features) from `source` between start_s and end_s. The delay of the
+    sound behind the picture, or None if `source` has no sound."""
+    sound = load(source, start_s, end_s - start_s + 1.0)
+    if sound is None:
+        return None
+    o = onsets(sound, start_s=start_s)
+    ts = np.array([c.t for c in cands])
+    lag = delay(o, ts)
+    for c, row in zip(cands, features(o, ts, lag), strict=True):
+        c.features.update(zip(FEATURES, map(float, row), strict=True))
+    return lag

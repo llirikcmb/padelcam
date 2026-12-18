@@ -340,12 +340,6 @@ def fit(
     return FitResult(hom, lens, s, report(s, hom, lens))
 
 
-def measure(img: np.ndarray, hom: Homography, lens: Lens, half: int = 15):
-    """The drift check: features on `img` against a fixed model."""
-    s = sample(img, hom, lens, half)
-    return report(s, hom, lens)
-
-
 def points_in_frame(
     hom: Homography, lens: Lens, frame_size: tuple[int, int], margin: float = 2.0
 ) -> dict[str, tuple[float, float]]:

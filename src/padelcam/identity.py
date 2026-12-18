@@ -65,6 +65,7 @@ from scipy.optimize import linear_sum_assignment
 
 from padelcam import appearance
 from padelcam import serves as serving
+from padelcam.court import NET_Y
 from padelcam.cuts import frame_starts as cut_starts
 from padelcam.players import Candidate
 
@@ -75,7 +76,6 @@ INLIER_DISTANCE = 0.3  # segments this close to a model rebuild it
 DROP = ""  # the label of a segment left unlabelled
 DROP_COST = 1.0  # leaving a segment unlabelled costs this
 DROP_PER_S = 0.5  # plus this per second of it
-NET_Y = 10.0
 TEAM_PER_S = 0.5  # per second two labels break the team rule while both are seen
 RECEIVE_COST = 8.0  # receivers on other sides than at their pair's last receive
 SERVE_COST = 3.0  # another server than at the same pair's previous serve ...

@@ -1,6 +1,7 @@
 import numpy as np
 
-from padelcam import hits, rallies
+from padelcam import hits, pose, rallies
+from padelcam.ball import events
 from padelcam.ball.events import Event
 from padelcam.ball.track import BallPoint
 
@@ -51,14 +52,14 @@ def test_net_stop_needs_the_ball_to_stay_at_the_net():
     xs = [5.0 + 0.05 * k for k in range(21)] + [6.0] * 15
     track = [BallPoint(x, y, "seen", 0) for x, y in zip(xs, ys, strict=True)]
     times = [k / fps for k in range(len(track))]
-    stops = rallies.net_stops(track, times, lambda xy: xy, fps)
+    stops = events.net_stops(track, times, lambda xy: xy, fps)
     assert (
         stops and 20 / fps - 0.15 <= stops[0] <= times[-1]
     )  # at it or where it is lost
     # the same ball flying on over the net is no stop
     on = [BallPoint(5.0 + 0.05 * k, 2 + 0.4 * k, "seen", 0) for k in range(40)]
     assert (
-        rallies.net_stops(
+        events.net_stops(
             on, times + [k / fps for k in range(36, 40)], lambda xy: xy, fps
         )
         == []
@@ -70,7 +71,7 @@ def test_features_have_names_and_rows_per_sample():
     K = np.random.default_rng(0).uniform(0, 100, (n, 4, 17, 3)).astype(np.float32)
     B = np.tile(np.array([0, 0, 50, 100], np.float32), (n, 4, 1))
     XY = np.tile(np.array([5.0, 3.0], np.float32), (n, 4, 1))
-    p = rallies.Poses(np.arange(n) * 0.25, np.arange(n), K, B, XY, 0.25)
+    p = pose.Poses(np.arange(n) * 0.25, np.arange(n), K, B, XY, 0.25)
     X, names = rallies.features(p)
     assert X.shape == (n, len(names)) and len(set(names)) == len(names)
 
@@ -113,11 +114,11 @@ def _serve(near, path, fps=25.0):
     p = hits.Player("P1" if near else "P3", (0, 0, 10, 100), near)
     c = hits.Candidate(Event(0, 5.0, 40.0, None, None), 0, 0.0, p, {"formation": 1.0})
     kp = np.zeros((17, 3))
-    kp[[rallies.L_ELBOW, rallies.R_ELBOW]] = [5.0, 45.0, 0.9]
+    kp[[pose.L_ELBOW, pose.R_ELBOW]] = [5.0, 45.0, 0.9]
     c.pose = {p.name: {0: (kp, 100.0)}}
     track = [BallPoint(5.0, 40.0, "seen", 0)] + [BallPoint(*q, "seen", 0) for q in path]
     times = [k / fps for k in range(len(track))]
-    reach, rise = rallies.serve_flight(c, track, times)
+    reach, rise = hits.serve_flight(c, track, times)
     c.features.update(serve_reach=reach, serve_rise=rise)
     return rallies.served(c)
 

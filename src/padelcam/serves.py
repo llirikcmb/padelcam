@@ -26,9 +26,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from padelcam.court import NET_Y
 from padelcam.players import Candidate
 
-NET_Y = 10.0
 SERVER_DEPTH_M = 6.3  # server at least this far from the net (service line 6.95)
 MATE_DEPTH_M = 4.5  # partner at most this far from the net (the receiver's partner stands nearer the service line)
 RECEIVER_DEPTH_M = 5.5  # receivers at least this far from the net

@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -140,6 +141,14 @@ def _tee_shape(images: Iterable[np.ndarray], fn):
         yield shapes.popleft(), out
 
 
+def read_header(path) -> dict:
+    """The header of `padelcam ball` output (video, fps, weights, ...)."""
+    import json
+
+    with open(path) as f:
+        return json.loads(f.readline())["header"]
+
+
 def read_candidates(path) -> tuple[dict, list[tuple[int, float, list[tuple]]]]:
     """Output of `padelcam ball`: header and (frame, t, [(x, y, score,
     peak, contrast)]) per processed frame; contrast (None where unknown)
@@ -153,3 +162,74 @@ def read_candidates(path) -> tuple[dict, list[tuple[int, float, list[tuple]]]]:
             r = json.loads(line)
             rows.append((r["frame"], r["t"], [tuple(c) for c in r["c"]]))
     return header, rows
+
+
+def run(
+    video: Path | str,
+    out: Path | str,
+    weights: Path | str,
+    threshold: float,
+    half: bool,
+    step: int,
+    start_s: float = 0.0,
+    end_s: float | None = None,
+) -> tuple[int, int, float]:
+    """`padelcam ball`: candidates of every `step`-th frame, each with its
+    contrast against the frames around it (padelcam.ball.contrast), one
+    JSON line per frame after a header. Frames processed, frames with a
+    candidate, and the frame rate they stand for."""
+    import json
+    import math
+
+    from padelcam import video as vid
+    from padelcam.ball.contrast import OFFSETS_S, Buffer
+
+    det = BallDetector(weights, threshold=threshold, half=half)
+    info = vid.probe(video)
+    fps = info.fps / step
+    stamps: list[tuple[int, float]] = []
+    buf = Buffer(fps)
+
+    def images():
+        for fr in vid.frames(video, step=step, start_s=start_s, end_s=end_s):
+            stamps.append((fr.index, fr.t_s))
+            yield fr.image
+
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    n = seen = 0
+    with open(out, "w") as f:
+        header = {
+            "video": str(video),
+            "frame_size": [info.width, info.height],
+            "fps": fps,
+            "weights": str(weights),
+            "threshold": threshold,
+            "contrast_offsets_s": list(OFFSETS_S),
+        }
+        f.write(json.dumps({"header": header}) + "\n")
+
+        def write(done):
+            nonlocal n, seen
+            for k, cands, contrast in done:
+                index, t_s = stamps[k]
+                n += 1
+                seen += bool(cands)
+                row = [
+                    [
+                        round(c.x, 1),
+                        round(c.y, 1),
+                        round(c.score, 2),
+                        round(c.peak, 3),
+                        None if math.isnan(v) else round(v),
+                    ]
+                    for c, v in zip(cands, contrast, strict=True)
+                ]
+                f.write(
+                    json.dumps({"frame": index, "t": round(t_s, 3), "c": row}) + "\n"
+                )
+
+        for k, cands in enumerate(det.detect(buf.tap(images()))):
+            buf.push(k, [(c.x, c.y, c) for c in cands])
+            write((k, [c for *_, c in row], v) for k, row, v in buf.ready())
+        write((k, [c for *_, c in row], v) for k, row, v in buf.flush())
+    return n, seen, fps

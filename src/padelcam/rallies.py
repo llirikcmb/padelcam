@@ -41,7 +41,6 @@ from __future__ import annotations
 
 import csv
 import itertools
-import json
 import pickle
 import warnings
 from dataclasses import dataclass
@@ -49,14 +48,24 @@ from pathlib import Path
 
 import numpy as np
 
-from padelcam.hits import RALLY_GAP_S, Candidate
-from padelcam.serves import NET_Y
-
-PLAYERS = ("P1", "P2", "P3", "P4")
-# COCO key points
-NOSE, L_SH, R_SH, L_HIP, R_HIP = 0, 5, 6, 11, 12
-L_KNEE, R_KNEE, L_ANKLE, R_ANKLE, L_WRIST, R_WRIST = 13, 14, 15, 16, 9, 10
-L_ELBOW, R_ELBOW = 7, 8
+from padelcam import trees
+from padelcam.court import NET_Y
+from padelcam.cuts import load as load_cuts
+from padelcam.hits import RALLY_GAP_S, Candidate, load_labels
+from padelcam.pose import (
+    L_ANKLE,
+    L_HIP,
+    L_KNEE,
+    L_SH,
+    L_WRIST,
+    NOSE,
+    R_ANKLE,
+    R_HIP,
+    R_KNEE,
+    R_SH,
+    R_WRIST,
+    Poses,
+)  # fmt: skip
 
 STEP_S = 0.25  # pose samples this far apart
 SPEED_S = 1.0  # a player's speed over this span
@@ -69,93 +78,12 @@ BRIDGE_S = 0.5  # dips this short do not end a stretch in play
 MIN_LEN_S = 1.0  # shorter stretches are dropped
 LEAD_S = 2.0  # hits this long before a stretch belong to it
 TAIL_S = 1.1  # a rally ends this long after its last hit
-# the ball meets the net: a break in its path this near the net line,
-# with every point after it for NET_SETTLE_S this near too (or none)
-NET_BAND_M = 0.7
-NET_STAY_M = 1.5
-NET_SETTLE_S = 0.5
 NET_EARLY_S = 0.2  # the end is put this long before it
 END_TOL_S = 2.5  # a start or end this close to the labelled one is right
 # a lone serve (see the module text)
 SERVE_REACH = 3.0  # far server: box heights the ball gets from the box centre
 SERVE_RISE = 0.3  # near server: box heights the ball rises above the elbows
-SERVE_FROM_S, SERVE_TO_S = 0.3, 1.0  # the reach is taken over this, the rise to the end
-SERVE_STEP = 0.45  # the path breaks at a step over this many box heights a frame
-SERVE_JUMP = 0.9  # or over this many at all
 SERVE_CLEAR_S = 3.0  # not this soon before a rally (its own serve's lead-up)
-
-
-@dataclass
-class Poses:
-    """Every player's pose, sampled through a stretch of video."""
-
-    t: np.ndarray  # (n,) seconds
-    frame: np.ndarray  # (n,)
-    K: np.ndarray  # (n, 4, 17, 3) key points: x, y (frame pixels), confidence
-    B: np.ndarray  # (n, 4, 4) boxes
-    XY: np.ndarray  # (n, 4, 2) court metres
-    step_s: float
-
-    def save(self, path: Path | str) -> None:
-        np.savez_compressed(
-            path, t=self.t, frame=self.frame, K=self.K, B=self.B, XY=self.XY,
-            step_s=self.step_s,
-        )  # fmt: skip
-
-    @classmethod
-    def load(cls, path: Path | str) -> Poses:
-        d = np.load(path)
-        return cls(d["t"], d["frame"], d["K"], d["B"], d["XY"], float(d["step_s"]))
-
-
-def poses(
-    positions: Path | str,
-    video: Path | str,
-    model_path: Path | str,
-    step_s: float = STEP_S,
-) -> Poses:
-    """Pose every player every step_s through the positions' stretch."""
-    from ultralytics import YOLO
-
-    from padelcam.hits import _crop_pose, _frames
-
-    with open(positions) as f:
-        rows = [r for r in map(json.loads, f) if "players" in r]
-    times = np.array([r["t"] for r in rows])
-    grid = np.arange(times[0], times[-1], step_s) if len(rows) else np.zeros(0)
-    picks = np.clip(np.searchsorted(times, grid), 0, max(len(rows) - 1, 0))
-    picks = [
-        int(i - 1) if i > 0 and abs(times[i - 1] - g) <= abs(times[i] - g) else int(i)
-        for i, g in zip(picks, grid, strict=True)
-    ]
-    n = len(picks)
-    K = np.full((n, 4, 17, 3), np.nan, np.float32)
-    B = np.full((n, 4, 4), np.nan, np.float32)
-    XY = np.full((n, 4, 2), np.nan, np.float32)
-    want: dict[int, list[int]] = {}
-    for j, i in enumerate(picks):
-        want.setdefault(rows[i]["frame"], []).append(j)
-    model = YOLO(str(model_path))
-    for frame, im in _frames(video, sorted(want)):
-        for j in want[frame]:
-            players = rows[picks[j]]["players"]
-            for p, name in enumerate(PLAYERS):
-                pl = players.get(name)
-                if not pl:
-                    continue
-                B[j, p] = pl["box"]
-                XY[j, p] = pl["xy_m"]
-                kp = _crop_pose(model, im, tuple(pl["box"]))
-                if kp is not None:
-                    K[j, p] = kp
-    return Poses(
-        times[picks] if n else np.zeros(0),
-        np.array([rows[i]["frame"] for i in picks], int),
-        K,
-        B,
-        XY,
-        step_s,
-    )
 
 
 def _angle(a, b, c):
@@ -249,43 +177,12 @@ def _features(p: Poses) -> tuple[np.ndarray, list[str]]:
     return np.column_stack(cols) if len(p.t) else np.zeros((0, len(names))), names
 
 
-def label_spans(path: Path | str) -> list[tuple[float, float, bool]]:
-    """tools/hit_labeler.py output: (first hit, end, closed) of each
-    rally; one the labels leave open ends a second after its last hit."""
-    out, first, last = [], None, None
-    with open(path) as f:
-        for r in csv.DictReader(f):
-            t = float(r["t"])
-            if r["kind"] == "hit":
-                first = t if first is None else first
-                last = t
-            elif first is not None:
-                out.append((first, t, True))
-                first = None
-    if first is not None:
-        out.append((first, last + 1.0, False))
-    return out
-
-
 def in_play(t: np.ndarray, spans: list[tuple[float, float, bool]]) -> np.ndarray:
     """1 where a labelled rally is on (from just before its first hit)."""
     y = np.zeros(len(t))
     for a, b, _ in spans:
         y[(t >= a - LABEL_LEAD_S) & (t <= b)] = 1
     return y
-
-
-def _estimator():
-    from sklearn.ensemble import HistGradientBoostingClassifier
-
-    return HistGradientBoostingClassifier(
-        max_depth=3,
-        learning_rate=0.05,
-        max_iter=200,
-        l2_regularization=1.0,
-        min_samples_leaf=20,
-        random_state=0,
-    )
 
 
 @dataclass
@@ -296,13 +193,10 @@ class Model:
 
     @classmethod
     def fit(cls, X, y, features, step_s) -> Model:
-        return cls(features, _estimator().fit(X, y), step_s)
+        return cls(features, trees.classifier().fit(X, y), step_s)
 
     def log_odds(self, X: np.ndarray) -> np.ndarray:
-        if not len(X):
-            return np.zeros(0)
-        p = np.clip(self.est.predict_proba(X)[:, 1], 1e-3, 1 - 1e-3)
-        return np.log(p / (1 - p))
+        return trees.log_odds(self.est, X, 1e-3)
 
     def save(self, path: Path | str) -> None:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -313,30 +207,6 @@ class Model:
     def load(cls, path: Path | str) -> Model:
         with open(path, "rb") as f:
             return cls(*pickle.load(f))
-
-
-def net_stops(track, times, ground, fps: float) -> list[float]:
-    """Times the ball meets the net and stays there: a break in its path
-    within NET_BAND_M of the net line, over the court, with every point
-    of the next NET_SETTLE_S within NET_STAY_M of it (or none: it fell).
-    `ground(xy_px)` maps image pixels to court metres."""
-    from padelcam.ball.events import events
-
-    seen = [(times[k], p) for k, p in enumerate(track) if p is not None]
-    if not seen:
-        return []
-    ts = np.array([t for t, _ in seen])
-    g = ground(np.array([[p.x, p.y] for _, p in seen], float))
-    out = []
-    for e in events(track, fps):
-        x, y = ground(np.array([[e.x, e.y]], float))[0]
-        if abs(y - NET_Y) > NET_BAND_M or not -0.5 <= x <= 10.5:
-            continue
-        te = times[e.k]
-        after = (ts > te) & (ts <= te + NET_SETTLE_S)
-        if np.all(np.abs(g[after, 1] - NET_Y) <= NET_STAY_M):
-            out.append(float(te))
-    return sorted(set(out))
 
 
 def segments(
@@ -410,41 +280,6 @@ def assemble(
     return out
 
 
-def serve_flight(c: Candidate, track, times) -> tuple[float, float]:
-    """How the ball leaves `c`'s hitter, in heights of the hitter's box:
-    its farthest point from the box centre SERVE_FROM_S to SERVE_TO_S
-    after the hit, and how far it rises above the elbows (from the pose
-    at the hit, else a third of the way down the box) on its unbroken
-    path. `track` is the ball track, `times` its seconds. -9 for a ball
-    not seen."""
-    k0, t0 = c.event.k, times[c.event.k]
-    x0, y0, x1, y1 = c.hitter.box
-    h = y1 - y0
-    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-    reach, top, (px, py, pk) = -9.0, None, (c.event.x, c.event.y, k0)
-    broken = False
-    for k in range(k0 + 1, len(track)):
-        if times[k] > t0 + SERVE_TO_S:
-            break
-        q = track[k]
-        if q is None or q.kind != "seen":
-            continue
-        if times[k] > t0 + SERVE_FROM_S:
-            reach = max(reach, float(np.hypot(q.x - cx, q.y - cy)) / h)
-        jump = np.hypot(q.x - px, q.y - py) > min(SERVE_STEP * (k - pk), SERVE_JUMP) * h
-        broken = broken or jump
-        if not broken:
-            top = q.y if top is None else min(top, q.y)
-            px, py, pk = q.x, q.y, k
-    if top is None:
-        return reach, -9.0
-    kp = c.pose.get(c.hitter.name, {}).get(0, (None,))[0]
-    elbows = np.zeros((0, 3)) if kp is None else kp[[L_ELBOW, R_ELBOW]]
-    elbows = elbows[elbows[:, 2] > 0.3]
-    ref = elbows[:, 1].mean() if len(elbows) else y0 + 0.3 * h
-    return reach, float(ref - top) / h
-
-
 def served(c: Candidate) -> bool:
     """Whether `c`'s ball flew off like a serve (see the module text):
     by `serve_reach` and `serve_rise`, which `padelcam hit-candidates`
@@ -492,7 +327,7 @@ def truth(path: Path | str, t0: float, t1: float) -> list[tuple[float, float, bo
     from t0 to t1 holds only part of it."""
     return [
         (a, b, a - t0 < 0.5 or b > t1 - 0.2 or not closed)
-        for a, b, closed in label_spans(path)
+        for a, b, closed in load_labels(path)[1]
     ]
 
 
@@ -522,3 +357,48 @@ def score(rallies: list[Rally], labelled: list[tuple[float, float, bool]]) -> Sc
         start_ok += abs(r.start - a) <= END_TOL_S
         end_ok += abs(r.end - b) <= END_TOL_S
     return Score(len(rallies), len(labelled), judged, missed, start_ok, end_ok)
+
+
+def find(
+    chosen: list[Candidate],
+    poses: Poses,
+    model: Model,
+    stops: list[float] = (),
+    cuts: list[float] = (),
+) -> list[Rally]:
+    """The rallies, from the decoded hits, the players' poses, the in-play
+    model, the net stops and the edit cuts (see the module text)."""
+    if abs(model.step_s - poses.step_s) > 1e-6:
+        raise ValueError(
+            f"poses sampled every {poses.step_s} s, the model was trained on "
+            f"{model.step_s} s"
+        )
+    X, names = features(poses, cuts)
+    lo = model.log_odds(X[:, [names.index(n) for n in model.features]])
+    return lone_serves(assemble(chosen, poses.t, lo, stops, cuts), chosen, stops, cuts)
+
+
+def train(plan: list[dict]) -> tuple[Model, str]:
+    """The in-play model from a plan of {poses, labels[, cuts]} windows,
+    and a line of report."""
+    Xs, ys, names, steps = [], [], None, set()
+    for s in plan:
+        p = Poses.load(s["poses"])
+        X, names = features(p, load_cuts(s.get("cuts")))
+        Xs.append(X)
+        ys.append(in_play(p.t, load_labels(s["labels"])[1]))
+        steps.add(p.step_s)
+    if len(steps) != 1:
+        raise ValueError(f"poses sampled at different steps: {sorted(steps)}")
+    y = np.concatenate(ys)
+    m = Model.fit(np.vstack(Xs), y, names, steps.pop())
+    return m, f"{len(plan)} stretches, {len(y)} samples, {100 * y.mean():.0f} % in play"
+
+
+def write_csv(path: Path | str, found: list[Rally]) -> None:
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["rally", "start", "end", "end_by", "hits"])
+        for i, r in enumerate(found, 1):
+            w.writerow([i, f"{r.start:.3f}", f"{r.end:.3f}", r.end_by, len(r.hits)])

@@ -404,3 +404,24 @@ def assign(
             roster.cut()
         out.append(roster.update(on_court(tracks, geo, cfg, t, heights), t))
     return out, roster, geo
+
+
+def write_positions(path, rows, assigned) -> None:
+    """`padelcam players --positions`: per frame, each player's track, feet
+    in metres, box, how the feet were found and whether on the court.
+    `rows` are (frame, t, tracks) as read from the tracks file."""
+    import json
+
+    with open(path, "w") as f:
+        for (index, t_s, _), a in zip(rows, assigned, strict=True):
+            players = {
+                k: {
+                    "track": c.track.id,
+                    "xy_m": [round(v, 2) for v in c.xy_m],
+                    "box": c.track.xyxy,
+                    "hidden": c.foot.hidden,
+                    "on_court": c.inside,
+                }
+                for k, c in a.items()
+            }
+            f.write(json.dumps({"frame": index, "t": t_s, "players": players}) + "\n")

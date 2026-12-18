@@ -157,20 +157,6 @@ def _apply(M: np.ndarray, xy: np.ndarray) -> np.ndarray:
     return pts.reshape(-1, 2)
 
 
-def draw_lines(
-    frame: np.ndarray,
-    hom: Homography,
-    color: tuple[int, int, int] = (0, 255, 255),
-    thickness: int = 2,
-) -> np.ndarray:
-    """Draw the court markings on a frame; the calibration editor shows this
-    so the operator sees at once whether the clicks were right."""
-    for a, b in LINES.values():
-        pa, pb = hom.to_pixels(np.array([a, b])).round().astype(int)
-        cv2.line(frame, tuple(pa), tuple(pb), color, thickness, cv2.LINE_AA)
-    return frame
-
-
 def minimap(
     scale: float = 12.0, margin: int = 20, bg=(40, 90, 40), line=(255, 255, 255)
 ) -> tuple[np.ndarray, Callable[[tuple[float, float]], tuple[int, int]]]:
