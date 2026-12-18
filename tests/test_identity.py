@@ -189,7 +189,7 @@ def test_a_fragment_overlapping_both_sides_of_a_swap_is_dropped():
         seg(6, 6, "P2", 0, 40, BLUE, 400),
     ]
     models = {"P1": WHITE, "P2": BLUE, "P3": GREEN, "P4": RED}
-    identity.decode(segs, models)
+    identity.label_segments(segs, identity.LabelCosts(segs, models))
     assert [s.label for s in segs] == [
         "P4",
         "P3",
@@ -256,7 +256,7 @@ def test_identical_kits_are_told_apart_by_the_receiving_sides():
     # serves the near pair meet, their tracks are lost and the roster gives
     # the new ones the wrong way round as they part. Neither colour nor
     # motion can tell. Each partner receives on their own side all set, so
-    # the second serve shows the swap and the decode undoes it.
+    # the second serve shows the swap and the labelling undoes it.
     serve1 = {
         "P1": (1, (3.0, 18.5)),
         "P2": (2, (7.0, 18.5)),
@@ -335,7 +335,60 @@ def test_a_label_may_jump_across_an_edit_cut():
     out, _, rep = identity.resolve(fr, cuts=[10.0])
     assert out[-1]["P1"].track.id == 3 and out[-1]["P2"].track.id == 4
     assert rep.relabelled == 0
-    # without the cut the decode refuses the teleport: whoever these are,
+    # without the cut the labelling refuses the teleport: whoever these are,
     # they are not P1 and P2
     out, _, rep = identity.resolve(fr)
     assert not {"P1", "P2"} & set(out[-1])
+
+
+def placed(s, near, xy):
+    """Segment `s` standing on one half (near or far) at court metres xy."""
+    s.near = [near] * len(s.frames)
+    s.xy = [xy] * len(s.frames)
+    return s
+
+
+def test_costs_look():
+    s = seg(0, 1, "P1", 0, 10, RED, 50)
+    costs = identity.LabelCosts([s], {"P1": RED, "P2": BLUE})
+    assert costs.look(s, "P1") == 0.0  # its own label and its own look
+    assert costs.look(s, "P2") > identity.ROSTER_PRIOR  # other label, other look
+    drop = identity.DROP_COST + identity.DROP_PER_S * 10
+    assert costs.look(s, identity.DROP) == drop
+
+
+def test_costs_teams():
+    a = placed(seg(0, 1, "P1", 0, 10), False, (5.0, 5.0))
+    b = placed(seg(1, 2, "P2", 0, 10), True, (5.0, 15.0))
+    team = {"P1": 0, "P2": 0, "P3": 1, "P4": 1}
+    costs = identity.LabelCosts([a, b], {}, team, fps=10)
+    # partners on two halves for ten seconds; opponents there break nothing
+    assert costs.teams(b, "P2", frozenset({(0, "P1")})) == identity.TEAM_PER_S * 10.1
+    assert costs.teams(b, "P3", frozenset({(0, "P1")})) == 0.0
+    assert costs.teams(b, identity.DROP, frozenset({(0, "P1")})) == 0.0
+
+
+def test_costs_jump():
+    before = placed(seg(0, 1, "P1", 0, 10), False, (1.0, 2.0))
+    near = placed(seg(1, 2, "P1", 11, 20), False, (2.0, 2.0))
+    far = placed(seg(2, 3, "P1", 11, 20), True, (9.0, 18.0))
+    costs = identity.LabelCosts([before, near, far], {})
+    assert costs.jump(0, near) == 0.0  # a metre in a second: a player can run it
+    assert costs.jump(0, far) > identity.JUMP_COST  # across the court in a second
+    assert costs.jump(None, far) == 0.0  # where the label was is forgotten
+    cut = identity.LabelCosts([before, near, far], {}, cuts=[10.5])
+    assert cut.jump(0, far) == 0.0  # an edit cut in between: anywhere
+
+
+def test_costs_serve():
+    team = {"P1": 0, "P2": 0, "P3": 1, "P4": 1}
+    costs = identity.LabelCosts([], {}, team)
+    roles = {"server": 0, "mate": 1, "rcv_left": 2, "rcv_right": 3}
+    on = frozenset({(0, "P1"), (1, "P2"), (2, "P3"), (3, "P4")})
+    start = identity.ServeMemory(None, None, (None, None))
+    cost, mem = costs.serve(roles, on, start, recent=False)
+    assert cost == 0.0 and mem == identity.ServeMemory(0, "P1", (None, "P3"))
+    # the receivers swapped sides, and the other partner serves in the game
+    swapped = frozenset({(0, "P2"), (1, "P1"), (2, "P4"), (3, "P3")})
+    cost, _ = costs.serve(roles, swapped, mem, recent=True)
+    assert cost == identity.RECEIVE_COST + identity.SERVE_COST

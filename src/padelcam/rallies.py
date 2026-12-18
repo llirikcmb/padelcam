@@ -51,7 +51,7 @@ import numpy as np
 from padelcam import trees
 from padelcam.court import NET_Y
 from padelcam.cuts import load as load_cuts
-from padelcam.hits import RALLY_GAP_S, Candidate, load_labels
+from padelcam.hits import RALLY_GAP_S, HitCandidate, load_labels
 from padelcam.pose import (
     L_ANKLE,
     L_HIP,
@@ -254,12 +254,12 @@ class Rally:
 
     start: float
     end: float
-    hits: list[Candidate]
+    hits: list[HitCandidate]
     end_by: str  # BY_NET, BY_LAST_HIT or BY_SERVE
 
 
 def assemble(
-    chosen: list[Candidate],
+    chosen: list[HitCandidate],
     t: np.ndarray,
     log_odds: np.ndarray,
     stops: list[float] = (),
@@ -297,7 +297,7 @@ def assemble(
     return out
 
 
-def served(c: Candidate) -> bool:
+def served(c: HitCandidate) -> bool:
     """Whether `c`'s ball flew off like a serve (see the module text):
     by `serve_reach` and `serve_rise`, which `padelcam hit-candidates`
     stores with the candidate's features."""
@@ -309,7 +309,7 @@ def served(c: Candidate) -> bool:
 
 def lone_serves(
     found: list[Rally],
-    chosen: list[Candidate],
+    chosen: list[HitCandidate],
     stops: list[float] = (),
     cuts: list[float] = (),
     serve=served,
@@ -378,7 +378,7 @@ def score(rallies: list[Rally], labelled: list[tuple[float, float, bool]]) -> Sc
 
 
 def find(
-    chosen: list[Candidate],
+    chosen: list[HitCandidate],
     poses: Poses,
     model: Model,
     stops: list[float] = (),

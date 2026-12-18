@@ -2,7 +2,7 @@
 
 Some uploads are edited: the dead time between points is cut out, and the
 next point starts with every player somewhere else. Across a cut nothing
-about motion holds, so the roster and the identity decode must not take
+about motion holds, so the roster and the identity labelling must not take
 "a player cannot be 12 m from where they stood a moment ago" there.
 
 The camera is fixed, so a cut does not change the picture much: the hall
@@ -21,7 +21,7 @@ in A), not in a few bodies (10 to 19 % at C's cuts): a cut also keeps
 the change within MAX_SPREAD of the cells.
 
 A cut where only far players move (half a percent of the frame) is
-missed; the decode then has its usual tools, colour and the serve rules,
+missed; the labelling then has its usual tools, colour and the serve rules,
 and may leave a few seconds unlabelled.
 """
 

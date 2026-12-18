@@ -12,7 +12,7 @@ def player(name, box, near, y=None):
 
 def cand(t, near, formation=0.0):
     p = player("P1" if near else "P3", (0, 0, 10, 100), near)
-    return hits.Candidate(
+    return hits.HitCandidate(
         Event(round(t * 25), 0.0, 0.0, None, None),
         round(t * 50),
         t,
@@ -53,16 +53,16 @@ def test_decoder_takes_alternating_chains_and_drops_lone_events():
     lone = cand(30.0, True)  # a ball knocked back between points
     cs = [*rally, lone]
     lo = np.array([0.0, -1.0, -1.0, -1.0, -0.5])
-    assert hits.decode(cs, lo, d) == rally
+    assert hits.best_chain(cs, lo, d) == rally
 
 
 def test_decoder_keeps_events_apart_and_prices_the_same_pair_twice():
     d = hits.Decoder(bias=-2.0, serve_start=0.0, other_start=0.0, same_side=2.0)
     a, close, b = cand(10.0, True), cand(10.2, False), cand(11.0, True)
-    assert hits.decode([a, close], np.array([1.0, 1.0]), d) in ([a], [close])
+    assert hits.best_chain([a, close], np.array([1.0, 1.0]), d) in ([a], [close])
     # same pair twice: worth it only if each is worth more than the price
-    assert hits.decode([a, b], np.array([-1.5, -1.5]), d) in ([a], [b])
-    assert hits.decode([a, b], np.array([1.0, 1.0]), d) == [a, b]
+    assert hits.best_chain([a, b], np.array([-1.5, -1.5]), d) in ([a], [b])
+    assert hits.best_chain([a, b], np.array([1.0, 1.0]), d) == [a, b]
 
 
 def test_targets_score_and_round_trip(tmp_path):

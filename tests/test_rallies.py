@@ -8,7 +8,7 @@ from padelcam.ball.track import BallPoint
 
 def cand(t, near=True):
     p = hits.Player("P1" if near else "P3", (0, 0, 10, 100), near)
-    return hits.Candidate(Event(round(t * 25), 0.0, 0.0, None, None), 0, t, p, {})
+    return hits.HitCandidate(Event(round(t * 25), 0.0, 0.0, None, None), 0, t, p, {})
 
 
 def test_window_means_over_finite_samples():
@@ -116,7 +116,9 @@ def _serve(near, path, fps=25.0):
     at frame 0; `path`: the ball (x, y) in the frames after. Whether
     the ball flew off like a serve."""
     p = hits.Player("P1" if near else "P3", (0, 0, 10, 100), near)
-    c = hits.Candidate(Event(0, 5.0, 40.0, None, None), 0, 0.0, p, {"formation": 1.0})
+    c = hits.HitCandidate(
+        Event(0, 5.0, 40.0, None, None), 0, 0.0, p, {"formation": 1.0}
+    )
     kp = np.zeros((17, 3))
     kp[[pose.L_ELBOW, pose.R_ELBOW]] = [5.0, 45.0, 0.9]
     c.pose = {p.name: {0: (kp, 100.0)}}

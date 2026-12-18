@@ -3,7 +3,7 @@
 Every event of padelcam.ball.events (and every hit inferred where the
 ball came back from a player it was not seen at) gets a hitter and a
 feature vector; gradient-boosted trees give each event its log-odds of
-being a hit; a chain decoder then picks the hits under the rules of the
+being a hit; `best_chain` then picks the hits under the rules of the
 game.
 
 The hitter is the player whose box (widened by half its height) holds
@@ -21,11 +21,10 @@ serve that follows sends it sideways or at an angle. The pose model's
 wrists say whether a hand is at the ball and whether the arm swings; the
 player positions say whether the four stand as for a serve (the server
 behind their service line, the partner at the net, the receivers deep).
-Where the track starts or ends
-there is a velocity on one side only; the features of the other side
-are zero and a flag says so.
+Where the track starts or ends there is a velocity on one side only; the
+features of the other side are zero and a flag says so.
 
-The decoder: hits are at least MIN_GAP_S apart; a pause of RALLY_GAP_S
+The chain (`best_chain`): hits are at least MIN_GAP_S apart; a pause of RALLY_GAP_S
 without a hit ends the rally. Within a rally the pairs take turns (the
 ball crosses the net between them); a pair twice in a row is allowed at
 a price, as the hitter's half is sometimes misread. Opening a rally has
@@ -124,7 +123,7 @@ class Player:
 
 
 @dataclass
-class Candidate:
+class HitCandidate:
     """A break in the ball's path that may be a hit, with its hitter and features."""
 
     event: Event
@@ -293,7 +292,7 @@ def candidates(
     times: list[float],
     positions: dict[int, list[Player]],
     fps: float,
-) -> list[Candidate]:
+) -> list[HitCandidate]:
     """Events with their hitter and features (pose features left unknown;
     see add_pose)."""
     evs = sorted([*evs, *unseen(evs, track, frames, positions, fps)], key=lambda e: e.k)
@@ -301,7 +300,7 @@ def candidates(
     for e in evs:
         opts = at_ball(positions.get(frames[e.k], []), e.x, e.y)
         out.append(
-            Candidate(
+            HitCandidate(
                 e, frames[e.k], times[e.k], opts[0] if opts else None, options=opts
             )
         )
@@ -310,7 +309,7 @@ def candidates(
 
 
 def features(
-    out: list[Candidate],
+    out: list[HitCandidate],
     track: list[BallPoint | None],
     frames: list[int],
     positions: dict[int, list[Player]],
@@ -393,7 +392,7 @@ def _racket(kp, x, y) -> int | None:
     )
 
 
-def _pose_features(c: Candidate) -> dict[str, float]:
+def _pose_features(c: HitCandidate) -> dict[str, float]:
     """The pose features of a candidate (wrist near the ball, arm, swing speed) from its
     hitter's poses."""
     f = dict.fromkeys(_POSE, 0.0)
@@ -426,7 +425,7 @@ def _pose_features(c: Candidate) -> dict[str, float]:
 
 
 def add_pose(
-    cands: list[Candidate],
+    cands: list[HitCandidate],
     video: Path | str,
     model_path: Path | str,
     track: list[BallPoint | None],
@@ -444,7 +443,7 @@ def add_pose(
     from ultralytics import YOLO
 
     step = max(1, round(SWING_S * fps))
-    jobs: dict[int, list[tuple[Candidate, Player, int, tuple]]] = {}
+    jobs: dict[int, list[tuple[HitCandidate, Player, int, tuple]]] = {}
     for c in cands:
         if c.hitter is None:
             continue
@@ -490,7 +489,8 @@ def add_pose(
 
 @dataclass
 class Decoder:
-    """Prices of the chain decoder, in log-odds."""
+    """The prices `best_chain` weighs a chain of hits by, in log-odds. (The
+    name is kept: models files store it.)"""
 
     bias: float = -2.5  # an event is worth its log-odds minus this
     serve_start: float = 1.0  # opening a rally with the players set for a serve
@@ -499,8 +499,8 @@ class Decoder:
 
 
 class Model:
-    """Gradient-boosted trees on a fixed list of features, and the
-    decoder's prices that go with them."""
+    """Gradient-boosted trees on a fixed list of features, and the chain
+    prices (Decoder) that go with them."""
 
     def __init__(self, features: list[str], est, decoder: Decoder):
         self.features = list(features)
@@ -535,7 +535,7 @@ def load_models(path: Path | str) -> dict[str, Model]:
     return {k: Model(*v) for k, v in d.items()}
 
 
-def matrix(cands: list[Candidate], names: list[str] | None = None) -> np.ndarray:
+def matrix(cands: list[HitCandidate], names: list[str] | None = None) -> np.ndarray:
     """The candidates' features as rows of a matrix, in the order of `names`."""
     names = FEATURES if names is None else names
     return np.array([[c.features[f] for f in names] for c in cands], float).reshape(
@@ -543,9 +543,9 @@ def matrix(cands: list[Candidate], names: list[str] | None = None) -> np.ndarray
     )
 
 
-def decode(
-    cands: list[Candidate], log_odds: np.ndarray, prices: Decoder | None = None
-) -> list[Candidate]:
+def best_chain(
+    cands: list[HitCandidate], log_odds: np.ndarray, prices: Decoder | None = None
+) -> list[HitCandidate]:
     """The hits: the chain of candidates with the largest total price.
 
     Hits in a chain are at a player and at least MIN_GAP_S apart. Each
@@ -623,7 +623,7 @@ def load_labels(
 
 
 def targets(
-    cands: list[Candidate], hit_times: list[float], tol: float = TARGET_S
+    cands: list[HitCandidate], hit_times: list[float], tol: float = TARGET_S
 ) -> np.ndarray:
     """1 for the candidate nearest each labelled hit (within tol), else 0."""
     y = np.zeros(len(cands))
@@ -637,7 +637,7 @@ def targets(
 
 
 def score(
-    chosen: list[Candidate], hit_times: list[float], tol: float = TOL_S
+    chosen: list[HitCandidate], hit_times: list[float], tol: float = TOL_S
 ) -> tuple[int, int, int]:
     """(right, reported, labelled): each labelled hit matches one report."""
     used: set[float] = set()
@@ -650,7 +650,7 @@ def score(
     return right, len(chosen), len(hit_times)
 
 
-def save(path: Path | str, header: dict, cands: list[Candidate]) -> None:
+def save(path: Path | str, header: dict, cands: list[HitCandidate]) -> None:
     """Candidates with their hitter and features, one JSON line each."""
     with open(path, "w") as f:
         f.write(json.dumps({"header": header}) + "\n")
@@ -674,7 +674,7 @@ def save(path: Path | str, header: dict, cands: list[Candidate]) -> None:
             f.write(json.dumps(row) + "\n")
 
 
-def load(path: Path | str) -> tuple[dict, list[Candidate]]:
+def load(path: Path | str) -> tuple[dict, list[HitCandidate]]:
     """The candidates back from `save`."""
     header, out = {}, []
     with open(path) as f:
@@ -685,7 +685,7 @@ def load(path: Path | str) -> tuple[dict, list[Candidate]]:
                 continue
             h = r["hitter"]
             out.append(
-                Candidate(
+                HitCandidate(
                     Event(r["k"], *r["xy"], None, None, r["kind"]),
                     r["frame"],
                     r["t"],
@@ -698,7 +698,7 @@ def load(path: Path | str) -> tuple[dict, list[Candidate]]:
     return header, out
 
 
-def serve_flight(c: Candidate, track, times) -> tuple[float, float]:
+def serve_flight(c: HitCandidate, track, times) -> tuple[float, float]:
     """How the ball leaves `c`'s hitter, in heights of the hitter's box:
     its farthest point from the box centre FLIGHT_FROM_S to FLIGHT_TO_S
     after the hit, and how far it rises above the elbows (from the pose
@@ -743,7 +743,7 @@ def build(
     video: Path | str,
     pose_weights: Path | str,
     sound: Path | str | None = None,
-) -> tuple[dict, list[Candidate], dict[str, float]]:
+) -> tuple[dict, list[HitCandidate], dict[str, float]]:
     """What `padelcam hit-candidates` writes: a header and the candidates
     with their features, from the ball candidates, the court, the people
     tracks and the players' positions; the pose from `video`, the sound
@@ -794,15 +794,17 @@ def build(
 
 
 def choose(
-    cands: list[Candidate], header: dict, model_path: Path | str, no_audio: bool
-) -> tuple[list[Candidate], bool]:
+    cands: list[HitCandidate], header: dict, model_path: Path | str, no_audio: bool
+) -> tuple[list[HitCandidate], bool]:
     """The hits among the candidates, and whether the sound was used: it is
     where the candidates have it, the models file has a model for it and
     `no_audio` is not set."""
     models = load_models(model_path)
     with_sound = bool(header.get("audio")) and not no_audio and WITH_SOUND in models
     m = models[WITH_SOUND if with_sound else PICTURE]
-    return decode(cands, m.log_odds(matrix(cands, m.features)), m.decoder), with_sound
+    return best_chain(
+        cands, m.log_odds(matrix(cands, m.features)), m.decoder
+    ), with_sound
 
 
 def train(plan: list[dict]) -> tuple[dict[str, Model], list[str]]:
@@ -833,7 +835,7 @@ def train(plan: list[dict]) -> tuple[dict[str, Model], list[str]]:
     return models, report
 
 
-def write_csv(path: Path | str, chosen: list[Candidate], rally_of=None) -> None:
+def write_csv(path: Path | str, chosen: list[HitCandidate], rally_of=None) -> None:
     """The hits, one row each; with `rally_of` (id of a candidate -> rally
     number) a rally column too."""
     import csv
@@ -859,7 +861,7 @@ def write_csv(path: Path | str, chosen: list[Candidate], rally_of=None) -> None:
             )
 
 
-def score_text(chosen: list[Candidate], labels: Path | str) -> str:
+def score_text(chosen: list[HitCandidate], labels: Path | str) -> str:
     """Recall and precision against hand labels, as a line of text."""
     hit_t, _ = load_labels(labels)
     right, reported, labelled = score(chosen, hit_t)

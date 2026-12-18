@@ -343,7 +343,7 @@ class Roster:
         """An edit cut: every player may now be anywhere. Slots let go of
         their tracks (an id that survives a cut proves nothing) and stop
         holding; each then takes the nearest new candidate, a guess the
-        identity decode corrects."""
+        identity labelling corrects."""
         for s in self.slots:
             if s.track_id is not None:
                 s.last_track = s.track_id

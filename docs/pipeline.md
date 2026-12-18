@@ -37,7 +37,7 @@ the five matches are in `configs/`.
   extrapolated when another player or the frame edge hides them; a
   four-slot roster follows the players and logs every handover.
 - Identity: offline, the roster's segments are relabelled by an exact
-  decode that keeps overlapping segments apart, lets clear appearance
+  labelling that keeps overlapping segments apart, lets clear appearance
   override position, keeps labels from teleporting (except across edit
   cuts) and applies the serving and receiving order: one player serves
   a whole game, and each receiver takes the serve on the same side for

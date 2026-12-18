@@ -19,13 +19,14 @@ whole recording in view:
    labels; each label's own longest segment need not be). Models are per
    half of the court: a shirt seen from 15 m through the net is not the
    shirt seen from 5 m. Later rounds rebuild each from the segments
-   decoded as that label on that half that also look like it (a model
+   given that label on that half that also look like it (a model
    rebuilt from everything carrying the label would blend the very
    mistakes being corrected back in); a half a pair had no model for is
-   split into two colour clusters, named by the decoded majority. The
+   split into two colour clusters, named by the majority label. The
    anchor moment also gives the teams: the two labels on the same half.
-3. Decoding: every segment gets one of the four labels, or none, so that
-   segments overlapping in time get different ones, minimising
+3. Labelling (`label_segments`, the costs in `LabelCosts`): every
+   segment gets one of the four labels, or none, so that segments
+   overlapping in time get different ones, minimising
        sum over segments of  evidence * distance(segment, label model)
                             + prior if the label differs from the roster's
                             (or, for none, a cost growing with length)
@@ -46,7 +47,7 @@ whole recording in view:
    moment the two stood together. At most four labelled
    segments are alive at once, so dynamic programming over time with the
    labels of the alive segments as the state solves it exactly.
-4. Models are re-estimated from the decoded labels and the decode is run
+4. Models are re-estimated from the new labels and the labelling is run
    again, a few rounds. Last, the labels are renamed by the permutation
    that agrees most with the roster, so names stay as the roster gave them.
 
@@ -88,7 +89,7 @@ SPEED_MPS = 4.0  # ... plus this much per second away (as the roster's guard)
 JUMP_COST = 10.0  # a label jumping further pays this ...
 JUMP_PER_M = 1.0  # ... plus this per metre beyond reach
 FORGET_S = 5.0  # after this long unseen a label may reappear anywhere
-BEAM = 4000  # decoder states kept per step
+BEAM = 4000  # partial labellings kept per step (label_segments)
 MIN_CONF = 0.5  # boxes below this do not shape a segment's appearance
 EVIDENCE_PER_BOX = 0.1  # cost units per clean box ...
 EVIDENCE_CAP = 5.0  # ... up to this much per segment
@@ -174,7 +175,7 @@ def _parting(frames: list[tuple[float, dict[str, Candidate]]]) -> set[tuple[int,
     """(frame, track) where a track parts from another player it was within
     MEET_M of. ByteTrack may hand two players' ids over as they part, with
     no position jump and, far away, no colour change either; a segment
-    boundary there lets the decode swap them where they really met."""
+    boundary there lets the labelling swap them where they really met."""
     cuts = set()
     close_prev: set[int] = set()
     for i, (_, assigned) in enumerate(frames):
@@ -199,7 +200,7 @@ def segments(
     nothing)."""
     # Strictly consecutive frames: with any gap allowed, a label that skips
     # a frame while another label briefly holds the same person makes two
-    # segments of one person "overlap", and the decode must keep them apart.
+    # segments of one person "overlap", and the labelling must keep them apart.
     parting = _parting(frames)
     starts = cut_starts([t for t, _ in frames], cuts)
     raw: list[Segment] = []
@@ -322,10 +323,10 @@ def label_models(
     segs: list[Segment], prev: dict, team: dict[str, int] | None = None
 ) -> dict:
     """Models keyed (label, half). A model the previous round had is
-    rebuilt from the segments decoded as that label on that half that look
+    rebuilt from the segments given that label on that half that look
     like it. A pair seen on a half it had no model for (after the change of
     ends) is split there into two colour clusters, each named by the label
-    most of its clean boxes were decoded as: a player looks different from
+    most of its clean boxes were labelled as: a player looks different from
     15 m than from 5 m (in B the navy shirt far away is nearer the black one
     close up than the navy one close up), so a model from the other half
     misleads."""
@@ -375,18 +376,6 @@ def label_models(
     return models
 
 
-def _cost(s: Segment, lab: str, models: dict) -> float:
-    """The cost of giving segment `s` label `lab`: unlike the label's look, or against
-    the roster's label, or left unlabelled."""
-    if lab == DROP:
-        return DROP_COST + DROP_PER_S * (s.t1 - s.t0)
-    c = ROSTER_PRIOR if lab != s.roster_label else 0.0
-    m = _model(models, lab, s.half) if s.desc is not None else None
-    if m is not None:
-        c += s.evidence * appearance.distance(s.desc, m)
-    return c
-
-
 def _violations(a: Segment, b: Segment) -> tuple[int, int]:
     """Frames both segments share in which they are on different halves,
     and on the same half."""
@@ -401,8 +390,9 @@ def _violations(a: Segment, b: Segment) -> tuple[int, int]:
 
 
 class Step(IntEnum):
-    """What happens at one moment of `decode`'s sweep through time. At the
-    same moment segments end first, then start, then a serve is judged."""
+    """What happens at one moment of `label_segments`' sweep through time.
+    At the same moment segments end first, then start, then a serve is
+    judged."""
 
     SEGMENT_ENDS = 0
     SEGMENT_STARTS = 1
@@ -410,7 +400,7 @@ class Step(IntEnum):
 
 
 class ServeMemory(NamedTuple):
-    """What `decode` remembers of the serves so far, for the serve rules."""
+    """What a labelling remembers of the serves so far, for the serve rules."""
 
     serving_team: int | None  # the team of the last server (0 or 1)
     server: str | None  # the label of the last server
@@ -418,7 +408,7 @@ class ServeMemory(NamedTuple):
 
 
 class State(NamedTuple):
-    """One partial labelling in `decode`, up to the current moment."""
+    """One partial labelling in `label_segments`, up to the current moment."""
 
     on: frozenset[tuple[int, str]]  # (segment id, label) of segments running now
     serves: ServeMemory
@@ -426,79 +416,100 @@ class State(NamedTuple):
     # last on while it is free (for the motion rule), else None
 
 
-def decode(
-    segs: list[Segment],
-    models: dict,
-    team: dict[str, int] | None = None,
-    fps: float = 25.0,
-    serves: list[tuple[float, dict[str, int]]] = (),
-    cuts: list[float] = (),
-) -> None:
-    """Give every segment a player label (P1-P4) or none (DROP): the
-    labelling of lowest total cost in which no two segments running at the
-    same time share a label. Sets `label` on every segment.
+class LabelCosts:
+    """What a labelling of the segments costs: how unlike their labels'
+    clothes the segments look, plus penalties for breaking the rules of
+    the game and of motion. Lower is better; the numbers are only compared
+    with each other.
 
-    The cost adds up four rules:
+    - Look (`look`): how unlike its label's colour model a segment is,
+      times its evidence, plus ROSTER_PRIOR against the roster's label.
+      Leaving it unlabelled (DROP) costs DROP_COST + DROP_PER_S a second
+      instead: the few seconds around a tracker swap often hold a piece
+      that overlaps both neighbours, and with four labels only it would
+      block relabelling the long segments on either side.
+    - Teams (`teams`, with `team`): two labels seen at the same time pay
+      TEAM_PER_S for every second they break the padel rule, partners
+      share a half and opponents do not. Colour alone cannot tell a dark
+      shirt far away from another dark shirt close up; the rule settles it.
+    - Motion (`jump`): a label that starts a segment further from where it
+      was last seen than a player could run (REACH_M + SPEED_MPS * gap)
+      pays JUMP_COST plus JUMP_PER_M per metre beyond. Without it a swap
+      the serve rules ask for lands on any segment boundary and both
+      labels jump across the court; with it the swap goes where the two
+      players actually met. Not across an edit cut (`cuts`, sorted times):
+      there a player may be anywhere.
+    - Serves (`serve`): the receiving pair keeps its sides (RECEIVE_COST
+      if the pair's left receiver is not the one of its last receive), and
+      a pair's server does not change within a game (SERVE_COST if the
+      same pair served last, less than GAME_GAP_S ago, by the other
+      partner).
+    """
 
-    - Look: how unlike its label's colour model a segment is (`_cost`).
-      Leaving it unlabelled costs DROP_COST + DROP_PER_S a second: the
-      few seconds around a tracker swap often hold a piece that overlaps
-      both neighbours, and with four labels only it would block
-      relabelling the long segments on either side.
-    - Teams (with `team`): two labels seen at the same time pay TEAM_PER_S
-      for every second they break the padel rule, partners share a half
-      and opponents do not. Colour alone cannot tell a dark shirt far
-      away from another dark shirt close up; the rule settles it.
-    - Serves (`serves`: time, role -> segment id; roles server, mate,
-      rcv_left, rcv_right): the receiving pair keeps its sides
-      (RECEIVE_COST if the pair's left receiver is not the one of its last
-      receive), and a pair's server does not change within a game
-      (SERVE_COST if the same pair served last, less than GAME_GAP_S ago,
-      by the other partner).
-    - Motion: a label that starts a segment further from where it was last
-      seen than a player could run (REACH_M + SPEED_MPS * gap) pays
-      JUMP_COST plus JUMP_PER_M per metre beyond. Without it a swap the
-      serve rules ask for lands on any segment boundary and both labels
-      jump across the court; with it the swap goes where the two players
-      actually met. A label is forgotten after FORGET_S unseen or at an
-      edit cut (`cuts`, sorted times): across a cut a player may be
-      anywhere.
+    def __init__(
+        self,
+        segs: list[Segment],
+        models: dict,
+        team: dict[str, int] | None = None,
+        fps: float = 25.0,
+        cuts: list[float] = (),
+    ) -> None:
+        self.by_id = {s.id: s for s in segs}
+        self.models = models
+        self.team = team
+        self.fps = fps
+        self.cuts = cuts
+        self._pairs: dict[tuple[int, int], tuple[int, int]] = {}  # _violations
 
-    The search sweeps through time once (see Step), keeping the BEAM
-    cheapest partial labellings (State)."""
-    if not segs:
-        return
-    # (time, what happens, segment id or for a serve its index in `serves`)
-    steps = []
-    for s in segs:
-        steps.append((s.t0, Step.SEGMENT_STARTS, s.id))
-        steps.append((s.t1 + 1e-6, Step.SEGMENT_ENDS, s.id))
-    if team is not None:
-        for k, (t, _) in enumerate(serves):
-            steps.append((t, Step.SERVE, k))
-    steps.sort()
-    by_id = {s.id: s for s in segs}
-    pair_cache: dict[tuple[int, int], tuple[int, int]] = {}
+    def look(self, s: Segment, lab: str) -> float:
+        """Segment `s` labelled `lab` (or DROP)."""
+        if lab == DROP:
+            return DROP_COST + DROP_PER_S * (s.t1 - s.t0)
+        c = ROSTER_PRIOR if lab != s.roster_label else 0.0
+        m = _model(self.models, lab, s.half) if s.desc is not None else None
+        if m is not None:
+            c += s.evidence * appearance.distance(s.desc, m)
+        return c
 
-    def team_cost(s: Segment, lab: str, on: frozenset) -> float:
-        """Segment `s` labelled `lab` against the segments running now."""
-        if team is None or lab == DROP:
+    def teams(self, s: Segment, lab: str, on: frozenset) -> float:
+        """Segment `s` labelled `lab` against the segments running now
+        (`on`: segment id, label)."""
+        if self.team is None or lab == DROP:
             return 0.0
         seconds = 0
         for oid, olab in on:
             if olab == DROP:
                 continue
             key = (oid, s.id)
-            if key not in pair_cache:
-                pair_cache[key] = _violations(by_id[oid], s)
-            apart, together = pair_cache[key]
-            seconds += apart if team[olab] == team[lab] else together
-        return TEAM_PER_S * seconds / fps
+            if key not in self._pairs:
+                self._pairs[key] = _violations(self.by_id[oid], s)
+            apart, together = self._pairs[key]
+            seconds += apart if self.team[olab] == self.team[lab] else together
+        return TEAM_PER_S * seconds / self.fps
 
-    def serve_cost(
-        roles: dict[str, int], on: frozenset, memory: ServeMemory, recent: bool
+    def jump(self, prev: int | None, s: Segment) -> float:
+        """A label last on segment `prev` (None: forgotten) starting segment `s`."""
+        if prev is None or not s.xy:
+            return 0.0
+        p = self.by_id[prev]
+        dt = s.t0 - p.t1
+        if dt > FORGET_S or not p.xy:
+            return 0.0
+        if bisect.bisect_right(self.cuts, s.t0 + 1e-6) > bisect.bisect_right(
+            self.cuts, p.t1 + 1e-6
+        ):
+            return 0.0  # an edit cut in between
+        d = float(np.hypot(s.xy[0][0] - p.xy[-1][0], s.xy[0][1] - p.xy[-1][1]))
+        excess = d - (REACH_M + SPEED_MPS * max(dt, 0.0))
+        return JUMP_COST + JUMP_PER_M * excess if excess > 0 else 0.0
+
+    def serve(
+        self, roles: dict[str, int], on: frozenset, memory: ServeMemory, recent: bool
     ) -> tuple[float, ServeMemory]:
-        """The cost of one serve given who is who now, and what to remember."""
+        """One serve (role -> segment id) given who is who now (`on`), and
+        what to remember of it; `recent`: the last serve was within
+        GAME_GAP_S."""
+        team = self.team
         label_of = dict(on)
         who = {role: label_of.get(sid, DROP) for role, sid in roles.items()}
         serving_team, last_server, left_receiver = memory
@@ -519,6 +530,32 @@ def decode(
             left_receiver = left_receiver[:pair] + (left,) + left_receiver[pair + 1 :]
         return cost, ServeMemory(serving_team, last_server, left_receiver)
 
+
+def label_segments(
+    segs: list[Segment],
+    costs: LabelCosts,
+    serves: list[tuple[float, dict[str, int]]] = (),
+) -> None:
+    """Give every segment a player label (P1-P4) or none (DROP): the
+    labelling of lowest total cost (LabelCosts) in which no two segments
+    running at the same time share a label. Sets `label` on every segment.
+    Serves (time, role -> segment id; roles server, mate, rcv_left,
+    rcv_right) count only when the costs know the teams.
+
+    One sweep through time (see Step) keeps the BEAM cheapest partial
+    labellings (State)."""
+    if not segs:
+        return
+    # (time, what happens, segment id or for a serve its index in `serves`)
+    steps = []
+    for s in segs:
+        steps.append((s.t0, Step.SEGMENT_STARTS, s.id))
+        steps.append((s.t1 + 1e-6, Step.SEGMENT_ENDS, s.id))
+    if costs.team is not None:
+        for k, (t, _) in enumerate(serves):
+            steps.append((t, Step.SERVE, k))
+    steps.sort()
+    by_id = costs.by_id
     slot = {lab: k for k, lab in enumerate(LABELS)}
 
     def put(last_on: tuple, lab: str, sid: int | None) -> tuple:
@@ -526,44 +563,24 @@ def decode(
         k = slot[lab]
         return last_on[:k] + (sid,) + last_on[k + 1 :]
 
-    def jump_cost(prev: int | None, s: Segment) -> float:
-        """A label last on segment `prev` starting segment `s`."""
-        if prev is None or not s.xy:
-            return 0.0
-        p = by_id[prev]
-        dt = s.t0 - p.t1
-        if dt > FORGET_S or not p.xy:
-            return 0.0
-        if bisect.bisect_right(cuts, s.t0 + 1e-6) > bisect.bisect_right(
-            cuts, p.t1 + 1e-6
-        ):
-            return 0.0  # an edit cut in between
-        d = float(np.hypot(s.xy[0][0] - p.xy[-1][0], s.xy[0][1] - p.xy[-1][1]))
-        excess = d - (REACH_M + SPEED_MPS * max(dt, 0.0))
-        return JUMP_COST + JUMP_PER_M * excess if excess > 0 else 0.0
-
     def forget(last_on: tuple, t: float) -> tuple:
+        """`last_on` without the segments that ended over FORGET_S before t."""
         return tuple(
             None if sid is None or t - by_id[sid].t1 > FORGET_S else sid
             for sid in last_on
         )
-
-    # every state's cost so far and how it got there: a linked list of
-    # its (segment id, label) choices, newest first
-    states: dict[State, tuple[float, tuple | None]] = {
-        State(
-            frozenset(), ServeMemory(None, None, (None, None)), (None,) * len(LABELS)
-        ): (
-            0.0,
-            None,
-        )
-    }
 
     def offer(new: dict, state: State, cost: float, back) -> None:
         """Keep `state` in `new` unless an equal one is already as cheap."""
         if state not in new or cost < new[state][0]:
             new[state] = (cost, back)
 
+    # every state's cost so far and how it got there: a linked list of
+    # its (segment id, label) choices, newest first
+    empty = State(
+        frozenset(), ServeMemory(None, None, (None, None)), (None,) * len(LABELS)
+    )
+    states: dict[State, tuple[float, tuple | None]] = {empty: (0.0, None)}
     last_serve_t = -1e9
     for t, step, ref in steps:
         new: dict[State, tuple[float, tuple | None]] = {}
@@ -575,9 +592,9 @@ def decode(
                 for lab in (*LABELS, DROP):
                     if lab != DROP and lab in taken:
                         continue
-                    c = cost + _cost(s, lab, models) + team_cost(s, lab, state.on)
+                    c = cost + costs.look(s, lab) + costs.teams(s, lab, state.on)
                     if lab != DROP:
-                        c += jump_cost(last_on[slot[lab]], s)
+                        c += costs.jump(last_on[slot[lab]], s)
                     nxt = State(
                         state.on | {(sid, lab)},
                         state.serves,
@@ -599,7 +616,7 @@ def decode(
             recent = t - last_serve_t <= GAME_GAP_S
             last_serve_t = t
             for state, (cost, back) in states.items():
-                c, memory = serve_cost(roles, state.on, state.serves, recent)
+                c, memory = costs.serve(roles, state.on, state.serves, recent)
                 offer(new, state._replace(serves=memory), cost + c, back)
         if len(new) > BEAM:
             new = dict(sorted(new.items(), key=lambda kv: kv[1][0])[:BEAM])
@@ -613,7 +630,7 @@ def decode(
 def _keep_roster_names(
     segs: list[Segment], models: dict[str, np.ndarray]
 ) -> dict[str, np.ndarray]:
-    """Rename the decoded labels to agree with the roster's for as many
+    """Rename the new labels to agree with the roster's for as many
     seconds as possible. The names are arbitrary (the anchor moment may
     catch the pair after a swap); keeping the roster's makes the output
     comparable to it and the report count only real corrections."""
@@ -680,7 +697,7 @@ def resolve(
     fps = (len(times) - 1) / (times[-1] - times[0]) if len(times) > 1 else 25.0
     srv = serve_roles(frames, segs) if use_serves else []
     for _ in range(rounds):
-        decode(segs, models, team, fps, srv, cuts)
+        label_segments(segs, LabelCosts(segs, models, team, fps, cuts), srv)
         models = label_models(segs, models, team)
     models = _keep_roster_names(segs, models)
     out: list[dict[str, Candidate]] = [{} for _ in frames]
