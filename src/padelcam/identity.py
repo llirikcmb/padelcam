@@ -706,23 +706,30 @@ def resolve(
             continue
         for i in s.frames:
             out[i][s.label] = frames[i][1][s.roster_label]
+    return out, segs, _report(segs, models)
+
+
+def _report(segs: list[Segment], models: dict) -> Report:
+    """What the labelling changed against the roster: every relabelled
+    segment with its distance to the old and the new label's model."""
     changes = []
     for s in segs:
-        if s.label != s.roster_label:
-            m_old = _model(models, s.roster_label, s.half)
-            m_new = _model(models, s.label, s.half) if s.label != DROP else None
-            d_old = (
-                appearance.distance(s.desc, m_old)
-                if s.desc is not None and m_old is not None
-                else float("nan")
-            )
-            d_new = (
-                appearance.distance(s.desc, m_new)
-                if s.desc is not None and m_new is not None
-                else float("nan")
-            )
-            changes.append((s.t0, s.t1, s.track, s.roster_label, s.label, d_old, d_new))
-    rep = Report(
+        if s.label == s.roster_label:
+            continue
+        m_old = _model(models, s.roster_label, s.half)
+        m_new = _model(models, s.label, s.half) if s.label != DROP else None
+        d_old = (
+            appearance.distance(s.desc, m_old)
+            if s.desc is not None and m_old is not None
+            else float("nan")
+        )
+        d_new = (
+            appearance.distance(s.desc, m_new)
+            if s.desc is not None and m_new is not None
+            else float("nan")
+        )
+        changes.append((s.t0, s.t1, s.track, s.roster_label, s.label, d_old, d_new))
+    return Report(
         segments=len(segs),
         relabelled=len(changes),
         relabelled_s=sum(c[1] - c[0] for c in changes if c[4] != DROP),
@@ -730,4 +737,3 @@ def resolve(
         total_s=sum(s.t1 - s.t0 for s in segs),
         changes=changes,
     )
-    return out, segs, rep

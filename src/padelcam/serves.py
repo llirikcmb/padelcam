@@ -92,17 +92,19 @@ def _formation(pos: dict[str, tuple[float, float]]) -> dict | None:
     return best[1] if best else None
 
 
-def detect(frames: list[tuple[float, dict[str, Candidate]]]) -> list[Serve]:
-    """Serves in labelled frames. Roles are track ids: the roster's labels
-    may change inside a formation, and they are what is being checked."""
+def _still_formations(
+    frames: list[tuple[float, dict[str, Candidate]]],
+) -> list[dict | None]:
+    """Per frame, the serve formation the players stand in (see
+    `_formation`, roles as track ids) if the server and their partner have
+    barely moved over the last SPEED_WINDOW_S, else None."""
     times = np.array([t for t, _ in frames])
     pos = [
         {c.track.id: c.foot.xy_m for c in assigned.values() if c.inside}
         for _, assigned in frames
     ]
-    forms = [_formation(p) for p in pos]
     still: list[dict | None] = []
-    for i, f in enumerate(forms):
+    for i, f in enumerate(_formation(p) for p in pos):
         if f is not None:
             j = int(np.searchsorted(times, times[i] - SPEED_WINDOW_S))
             for role, limit in (("server", SERVER_SPEED), ("mate", MATE_SPEED)):
@@ -115,13 +117,23 @@ def detect(frames: list[tuple[float, dict[str, Candidate]]]) -> list[Serve]:
                     f = None
                     break
         still.append(f)
+    return still
+
+
+def detect(frames: list[tuple[float, dict[str, Candidate]]]) -> list[Serve]:
+    """Serves in labelled frames: runs of at least STILL_S of frames in a
+    still formation with the same server, each serve at the run's last
+    frame. Roles are track ids: the roster's labels may change inside a
+    formation, and they are what is being checked."""
+    times = np.array([t for t, _ in frames])
+    still = _still_formations(frames)
     serves: list[Serve] = []
     i = 0
     while i < len(frames):
         if still[i] is None:
             i += 1
             continue
-        j = i
+        j = i  # the run of still frames with this server: i .. j
         while (
             j + 1 < len(frames)
             and still[j + 1] is not None
@@ -132,7 +144,7 @@ def detect(frames: list[tuple[float, dict[str, Candidate]]]) -> list[Serve]:
             if serves and times[i] - serves[-1].t < MIN_GAP_S:
                 serves.pop()
             f = dict(still[j])
-            # receivers from the latest frame of the window that shows both
+            # receivers from the latest frame of the run that shows both
             k = next((k for k in range(j, i - 1, -1) if still[k]["rcv_left"]), None)
             f["rcv_left"] = still[k]["rcv_left"] if k is not None else None
             f["rcv_right"] = still[k]["rcv_right"] if k is not None else None

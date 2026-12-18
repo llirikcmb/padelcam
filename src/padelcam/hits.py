@@ -308,6 +308,93 @@ def candidates(
     return out
 
 
+def _hitter_scale(c: HitCandidate) -> tuple[float, float]:
+    """The hitter's box height (px; 200 without a hitter) that speeds and
+    places are measured in, and which way is away from them in image y."""
+    if c.hitter is None:
+        return 200.0, 0.0
+    _, y1, _, y2 = c.hitter.box
+    return max(y2 - y1, 1.0), (-1.0 if c.hitter.near else 1.0)
+
+
+def _box_features(
+    c: HitCandidate, track: list[BallPoint | None], fps: float
+) -> dict[str, float]:
+    """Where the ball is against the hitter's box, how it comes at the box
+    and leaves it, and how far the hitter stands from the net."""
+    e, hb = c.event, c.hitter
+    if hb is None:
+        return {"rel_y": 0.5, "rel_x": 0.0, "log_box": math.log(200.0),
+                "approach": 0.0, "recede": 0.0, "depth": 0.0}  # fmt: skip
+    x1, y1, x2, _ = hb.box
+    h, _ = _hitter_scale(c)
+    return {
+        "rel_y": (e.y - y1) / h,
+        "rel_x": abs((e.x - (x1 + x2) / 2) / h),
+        "log_box": math.log(h),
+        "approach": _rate(track, e.k, -1, hb.box, fps),
+        "recede": _rate(track, e.k, 1, hb.box, fps),
+        "depth": abs(hb.xy[1] - NET_Y),
+    }
+
+
+def _flight_features(c: HitCandidate, fps: float) -> dict[str, float]:
+    """How the ball moves before and after the break (speeds in the
+    hitter's box heights), and what kind of break it is."""
+    e = c.event
+    h, sign = _hitter_scale(c)
+    f = {
+        "no_in": float(e.v_in is None),
+        "no_out": float(e.v_out is None),
+        "in_gap": float(e.kind == GAP),
+        "unseen": float(e.kind == UNSEEN),
+        **dict.fromkeys(_MOTION, 0.0),
+    }
+    if e.v_in is not None:
+        vin = np.asarray(e.v_in)
+        s_in = np.linalg.norm(vin) * fps / h
+        f["horiz_in"] = _horiz(vin)
+        f["log_speed_in"] = math.log(s_in + 0.1)
+        f["towards_in"] = float(-sign * vin[1] / (np.linalg.norm(vin) + 1e-9))
+    if e.v_out is not None:
+        vout = np.asarray(e.v_out)
+        s_out = np.linalg.norm(vout) * fps / h
+        f["horiz_out"] = _horiz(vout)
+        f["log_speed_out"] = math.log(s_out + 0.1)
+        f["away_out"] = float(sign * vout[1] / (np.linalg.norm(vout) + 1e-9))
+    if e.v_in is not None and e.v_out is not None:
+        n_in, n_out = np.linalg.norm(vin), np.linalg.norm(vout)
+        f["log_ratio"] = math.log((s_out + 0.1) / (s_in + 0.1))
+        f["cos"] = float(vin @ vout / (n_in * n_out + 1e-9))
+        f["turn"] = float(np.linalg.norm(vout - vin) / (max(n_in, n_out) + 1e-9))
+    return f
+
+
+def _context_features(
+    out: list[HitCandidate],
+    i: int,
+    frames: list[int],
+    positions: dict[int, list[Player]],
+    fps: float,
+) -> dict[str, float]:
+    """What came before candidate i: a pre-serve bounce at the same
+    player, the pause since the last break, the players in serve
+    formation."""
+    c, hb = out[i], out[i].hitter
+    dribble = hb is not None and any(
+        o.hitter is not None and o.hitter.name == hb.name and _vertical(o.event)
+        for o in out[:i]
+        if c.t - o.t <= DRIBBLE_S
+    )
+    return {
+        "dribble": float(dribble),
+        "pause": min(3.0, c.t - out[i - 1].t) if i else 3.0,
+        "formation": 0.0
+        if hb is None
+        else _formation(positions, frames, c.event.k, hb.name, fps),
+    }
+
+
 def features(
     out: list[HitCandidate],
     track: list[BallPoint | None],
@@ -315,61 +402,16 @@ def features(
     positions: dict[int, list[Player]],
     fps: float,
 ) -> None:
-    """(Re)compute every candidate's features for its current hitter."""
+    """(Re)compute every candidate's features (FEATURES) for its current
+    hitter: the ball against the hitter's box, its flight either side,
+    what came before, and the hitter's pose."""
     for i, c in enumerate(out):
-        e, hb = c.event, c.hitter
-        if hb is None:
-            h, rel_x, rel_y, sign = 200.0, 0.0, 0.5, 0.0
-        else:
-            x1, y1, x2, y2 = hb.box
-            h = max(y2 - y1, 1.0)
-            rel_x, rel_y = (e.x - (x1 + x2) / 2) / h, (e.y - y1) / h
-            sign = -1.0 if hb.near else 1.0  # away from the hitter, in image y
-        prev = [o for o in out[:i] if c.t - o.t <= DRIBBLE_S]
-        dribble = any(
-            o.hitter is not None
-            and hb is not None
-            and o.hitter.name == hb.name
-            and _vertical(o.event)
-            for o in prev
-        )
-        f = {
-            "rel_y": rel_y,
-            "rel_x": abs(rel_x),
-            "log_box": math.log(h),
-            "approach": 0.0 if hb is None else _rate(track, e.k, -1, hb.box, fps),
-            "recede": 0.0 if hb is None else _rate(track, e.k, 1, hb.box, fps),
-            "dribble": float(dribble),
-            "pause": min(3.0, c.t - out[i - 1].t) if i else 3.0,
-            "no_in": float(e.v_in is None),
-            "no_out": float(e.v_out is None),
-            "in_gap": float(e.kind == GAP),
-            "unseen": float(e.kind == UNSEEN),
-            "depth": 0.0 if hb is None else abs(hb.xy[1] - NET_Y),
-            "formation": 0.0
-            if hb is None
-            else _formation(positions, frames, e.k, hb.name, fps),
+        c.features = {
+            **_box_features(c, track, fps),
+            **_flight_features(c, fps),
+            **_context_features(out, i, frames, positions, fps),
+            **_pose_features(c),
         }
-        f.update(dict.fromkeys(_MOTION, 0.0))
-        if e.v_in is not None:
-            vin = np.asarray(e.v_in)
-            s_in = np.linalg.norm(vin) * fps / h
-            f["horiz_in"] = _horiz(vin)
-            f["log_speed_in"] = math.log(s_in + 0.1)
-            f["towards_in"] = float(-sign * vin[1] / (np.linalg.norm(vin) + 1e-9))
-        if e.v_out is not None:
-            vout = np.asarray(e.v_out)
-            s_out = np.linalg.norm(vout) * fps / h
-            f["horiz_out"] = _horiz(vout)
-            f["log_speed_out"] = math.log(s_out + 0.1)
-            f["away_out"] = float(sign * vout[1] / (np.linalg.norm(vout) + 1e-9))
-        if e.v_in is not None and e.v_out is not None:
-            n_in, n_out = np.linalg.norm(vin), np.linalg.norm(vout)
-            f["log_ratio"] = math.log((s_out + 0.1) / (s_in + 0.1))
-            f["cos"] = float(vin @ vout / (n_in * n_out + 1e-9))
-            f["turn"] = float(np.linalg.norm(vout - vin) / (max(n_in, n_out) + 1e-9))
-        f.update(_pose_features(c))
-        c.features = f
 
 
 _POSE = (
@@ -424,24 +466,15 @@ def _pose_features(c: HitCandidate) -> dict[str, float]:
     return f
 
 
-def add_pose(
+def _pose_jobs(
     cands: list[HitCandidate],
-    video: Path | str,
-    model_path: Path | str,
-    track: list[BallPoint | None],
     frames: list[int],
     positions: dict[int, list[Player]],
     fps: float,
-) -> None:
-    """Pose each hitter on a crop scaled so the player is about 256 px
-    tall, at the event and SWING_S before and after it: a
-    stroke is a fast swing of the arm; a ball pushed back to a partner
-    between points is not. Where players of both halves are at the ball
-    (a near player's box covers the far court), every one of them is
-    posed, and the hitter is the one whose wrist is nearest the ball.
-    Then every candidate's features are computed again."""
-    from ultralytics import YOLO
-
+) -> dict[int, list[tuple[HitCandidate, Player, int, tuple]]]:
+    """Who to pose in which video frame: per frame, (candidate, player,
+    step, box) for the hitter (or, where players of both halves are at
+    the ball, each of them) at the event and SWING_S before and after."""
     step = max(1, round(SWING_S * fps))
     jobs: dict[int, list[tuple[HitCandidate, Player, int, tuple]]] = {}
     for c in cands:
@@ -456,6 +489,47 @@ def add_pose(
                     pl.box,
                 )
                 jobs.setdefault(frames[k], []).append((c, pl, s_, box))
+    return jobs
+
+
+def _hitter_by_wrist(c: HitCandidate) -> Player | None:
+    """Of the players at the ball, the one whose wrist is nearest it at
+    the event (in their own box heights); None if no wrist is seen."""
+    best = None
+    for pl in c.options:
+        got = c.pose.get(pl.name, {}).get(0)
+        if got is None:
+            continue
+        kp, h = got
+        i = _racket(kp, c.event.x, c.event.y)
+        if i is None:
+            continue
+        w = kp[WRISTS[i]]
+        d = math.hypot(w[0] - c.event.x, w[1] - c.event.y) / h
+        if best is None or d < best[0]:
+            best = (d, pl)
+    return None if best is None else best[1]
+
+
+def add_pose(
+    cands: list[HitCandidate],
+    video: Path | str,
+    model_path: Path | str,
+    track: list[BallPoint | None],
+    frames: list[int],
+    positions: dict[int, list[Player]],
+    fps: float,
+) -> None:
+    """Pose each hitter at the event and SWING_S before and after it (a
+    stroke is a fast swing of the arm; a ball pushed back to a partner
+    between points is not), on a crop scaled so the player is about
+    256 px tall. Where players of both halves are at the ball (a near
+    player's box covers the far court), every one of them is posed and
+    the hitter is the one whose wrist is nearest the ball. Then every
+    candidate's features are computed again."""
+    from ultralytics import YOLO
+
+    jobs = _pose_jobs(cands, frames, positions, fps)
     if not jobs:
         return
     model = YOLO(str(model_path))
@@ -465,25 +539,8 @@ def add_pose(
             if kp is not None:
                 c.pose.setdefault(pl.name, {})[s_] = (kp, box[3] - box[1])
     for c in cands:
-        if c.hitter is None or len({p.near for p in c.options}) < 2:
-            continue
-        best = None
-        for pl in c.options:
-            got = c.pose.get(pl.name, {}).get(0)
-            if got is None:
-                continue
-            kp, h = got
-            i = _racket(kp, c.event.x, c.event.y)
-            if i is None:
-                continue
-            d = (
-                math.hypot(kp[WRISTS[i], 0] - c.event.x, kp[WRISTS[i], 1] - c.event.y)
-                / h
-            )
-            if best is None or d < best[0]:
-                best = (d, pl)
-        if best is not None and best[1] is not c.hitter:
-            c.hitter = best[1]
+        if c.hitter is not None and len({p.near for p in c.options}) == 2:
+            c.hitter = _hitter_by_wrist(c) or c.hitter
     features(cands, track, frames, positions, fps)
 
 

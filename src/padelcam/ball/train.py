@@ -231,20 +231,13 @@ def load_plan(path: Path, step_of) -> list[tuple[dict, Path]]:
     return out
 
 
-def train(
+def load_sources(
     sources: list[tuple[Path, dict[int, Label], float | None]],
-    weights: Path,
-    out: Path,
-    epochs: int = 8,
-    batch: int = 8,
-    lr: float = 2e-4,
-    threshold: float = 0.3,
-    seed: int = 0,
-) -> None:
-    """Fine-tune `weights` on the labels of each (cache, labels, val_from)
-    source; labels from val_from (seconds) on are held out, and the epoch
-    with the best pooled held-out found * (1 - false) is kept (the last
-    one if nothing is held out)."""
+) -> tuple[list[Source], list[Sample]]:
+    """Each (cache, labels, val_from) source with its labels split: those
+    before val_from (seconds) make the training windows, those from it on
+    are held out (Source.val). No training window reaches the held-out
+    part."""
     srcs: list[Source] = []
     items: list[Sample] = []
     for k, (cache, labels, val_from_s) in enumerate(sources):
@@ -261,7 +254,7 @@ def train(
             f: v for f, v in labels.items() if val_from is not None and f >= val_from
         }
         its = samples(index, train_l, scale, k)
-        if val_from is not None:  # no training window reaches the held-out part
+        if val_from is not None:
             cut = next((i for i, f in enumerate(index) if f >= val_from), len(index))
             its = [s for s in its if s.start + wasb.FRAMES <= cut]
         items += its
@@ -270,25 +263,63 @@ def train(
         log.info(
             "%s: %d training windows, %d held-out labels", name, len(its), len(val_l)
         )
+    return srcs, items
 
-    def held_out(net) -> tuple[float, str]:
-        tot = np.zeros(4)
-        parts = []
-        for s in srcs:
-            if not s.val:
-                continue
-            c = validate(net, s.frames, s.val, s.where, s.scale, device, threshold)
-            tot += c
-            parts.append(
-                f"{s.name} {100 * c[0] / max(c[1], 1):.1f}%/{100 * c[2] / max(c[3], 1):.1f}%"
-            )
-        fr, fa = tot[0] / max(tot[1], 1), tot[2] / max(tot[3], 1)
-        return fr * (1 - fa), (
-            f"held-out found/false {100 * fr:.1f}%/{100 * fa:.1f}% ("
-            + ", ".join(parts)
-            + ")"
-        )
 
+def held_out(net, srcs: list[Source], device, threshold: float) -> tuple[float, str]:
+    """The network on every source's held-out labels: the pooled
+    found * (1 - false) that picks the epoch, and a line of report."""
+    tot = np.zeros(4)
+    parts = []
+    for s in srcs:
+        if not s.val:
+            continue
+        c = validate(net, s.frames, s.val, s.where, s.scale, device, threshold)
+        tot += c
+        found, false = 100 * c[0] / max(c[1], 1), 100 * c[2] / max(c[3], 1)
+        parts.append(f"{s.name} {found:.1f}%/{false:.1f}%")
+    fr, fa = tot[0] / max(tot[1], 1), tot[2] / max(tot[3], 1)
+    text = f"held-out found/false {100 * fr:.1f}%/{100 * fa:.1f}% ({', '.join(parts)})"
+    return fr * (1 - fa), text
+
+
+def _epoch(net, opt, sched, scaler, make, items, batch, rng, device) -> float:
+    """One pass over the training windows in a random order, `batch` at a
+    time; the mean loss."""
+    order = rng.permutation(len(items))
+    n = len(items) // batch
+    total = 0.0
+    for k in range(n):
+        b = [items[j] for j in order[k * batch : (k + 1) * batch]]
+        x, y, pos = make(b, rng)
+        with torch.autocast(
+            device.type, dtype=torch.float16, enabled=device.type == "cuda"
+        ):
+            logits = net(x)
+        loss = wbce(logits[torch.arange(len(b), device=device), pos], y)
+        opt.zero_grad(set_to_none=True)
+        scaler.scale(loss).backward()
+        scaler.step(opt)
+        scaler.update()
+        sched.step()
+        total += loss.item()
+    return total / max(1, n)
+
+
+def train(
+    sources: list[tuple[Path, dict[int, Label], float | None]],
+    weights: Path,
+    out: Path,
+    epochs: int = 8,
+    batch: int = 8,
+    lr: float = 2e-4,
+    threshold: float = 0.3,
+    seed: int = 0,
+) -> None:
+    """Fine-tune `weights` on the labels of each (cache, labels, val_from)
+    source and save to `out`: the epoch with the best held-out score
+    (`held_out`), or the last one if nothing is held out."""
+    srcs, items = load_sources(sources)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
@@ -299,34 +330,21 @@ def train(
         opt, lr, total_steps=steps, pct_start=0.1
     )
     scaler = torch.amp.GradScaler(enabled=device.type == "cuda")
-    mk = Batches([s.frames for s in srcs], items, device, augment=True)
+    make = Batches([s.frames for s in srcs], items, device, augment=True)
     any_val = any(s.val for s in srcs)
     if any_val:
-        log.info("before: %s", held_out(net)[1])
+        log.info("before: %s", held_out(net, srcs, device, threshold)[1])
     best = -1.0
     out.parent.mkdir(parents=True, exist_ok=True)
     for ep in range(epochs):
         t0 = time.perf_counter()
-        order = rng.permutation(len(items))
-        total = 0.0
-        for k in range(len(items) // batch):
-            b = [items[j] for j in order[k * batch : (k + 1) * batch]]
-            x, y, pos = mk(b, rng)
-            with torch.autocast(
-                device.type, dtype=torch.float16, enabled=device.type == "cuda"
-            ):
-                logits = net(x)
-            sel = logits[torch.arange(len(b), device=device), pos]
-            loss = wbce(sel, y)
-            opt.zero_grad(set_to_none=True)
-            scaler.scale(loss).backward()
-            scaler.step(opt)
-            scaler.update()
-            sched.step()
-            total += loss.item()
-        msg = f"epoch {ep + 1}/{epochs} loss {total / max(1, k + 1):.5f} ({time.perf_counter() - t0:.0f} s)"
+        loss = _epoch(net, opt, sched, scaler, make, items, batch, rng, device)
+        msg = (
+            f"epoch {ep + 1}/{epochs} loss {loss:.5f} "
+            f"({time.perf_counter() - t0:.0f} s)"
+        )
         if any_val:
-            score, text = held_out(net)
+            score, text = held_out(net, srcs, device, threshold)
             msg += "  " + text
             if score > best:
                 best = score
