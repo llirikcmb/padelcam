@@ -216,3 +216,159 @@ costs at most one rule's price.
 
 Left over: in B a spectator box taken as a player at 12:17 (court filter,
 not identity). The ball will tighten serve times and find the missed ones.
+
+## Ball (2026-12-17)
+
+Hand labels on frames through 5 minutes of each test window (every
+frame on D), measured within 10 px. "Found" is the share of labelled visible
+frames with a ball reported there; "false" the share of reported balls
+with no labelled ball within 10 px. Balls of other courts and balls
+carried in a hand are dropped first (`padelcam ball-eval --court
+--tracks`); gaps up to 0.3 s are filled along the fitted flight.
+
+| weights | A 25:00-30:00 (514 frames) | C 20:00-25:00 (509) | D 20:00-25:00 (428) |
+|---|---|---|---|
+| WASB tennis, as published | 61.7 % found, 19.3 % false | 49.9 / 1.2 | |
+| fine-tuned on A 20:00-25:00 | 82.3 / 4.5 | 66.8 / 3.4 | |
+| fine-tuned on A and C2 (C's venue, the next court) | 85.0 / 4.0 | 84.1 / 4.3 | 88.8 / 24.5 |
+| the same, reflection filter (default) | **85.0 / 3.7** | **84.1 / 4.3** | **89.3 / 20.4** |
+
+The brief asks for 80 % found and under 5 % false on A and C: met. D is
+the fresh match (a third venue, nothing trained on it). It finds the
+ball as well, but 20 % of what it reports is not our ball:
+
+- D films through glass. The detector sees, in that glass, the court
+  behind the camera, and through the far glass the match on the next
+  court. Of the 98 false reports, 72 are that match's ball, small and
+  white above the far baseline, mostly while our ball is out of play.
+- The reflection filter came from D 10:00-15:00 (not the test window):
+  a blob where our ball would be at least 5 px wide but which stands out
+  from the median of the frames 0.2 and 0.4 s around it by less than 100
+  grey levels is a reflection (real near balls on A and C stand out by
+  150 or more). On D the ghosts on our floor went from 28 to 2 and on the
+  right glass from 12 to 3; on A and C it dropped nothing that was
+  right.
+- Fine-tuning on one venue does not carry to another: A-only weights
+  found 67 % on C. One more labelled window from C's venue (C2, a
+  different match on the next court) brought C to 84 %.
+
+The detector is WASB (BMVC 2023, MIT licence), re-implemented in
+`padelcam.ball.wasb`: three frames at 512 x 288 in, a heatmap per frame
+out; each frame is seen in three windows and its heatmaps averaged.
+Fine-tuning (`padelcam ball-train configs/ball_train.json`) runs on
+288 x 288 crops with a masked focal loss and fits the 4 GB GPU.
+
+## Hits (2026-12-17)
+
+A hit is a racket touch of the ball in play; labelled by hand in four
+5-minute windows (A 20:00 and 25:00, C 20:00, D 20:00) with
+`tools/hit_labeler.py`. Right when within 0.3 s of a labelled hit.
+
+The candidates are the corners of the ball's path, events in its gaps,
+where a track starts or ends, and hits inferred where a reappearing
+ball is followed back to a player. Each gets a hitter (the smallest
+player box at the ball; the pose decides when players of both halves
+are at it) and features: ball motion, wrist and arm swing over three
+frames, the serve formation, and the click of the ball when the
+recording has sound. Gradient-boosted trees score them; a chain decoder
+picks the hits (pairs take turns, a new rally costs more).
+
+| | picture only, recall / precision | picture and sound |
+|---|---|---|
+| A and C, each window left out of training in turn | 83.7 / 77.2 % | 85.7 / 84.6 % |
+| D, frozen models, run once | 81.8 / 59.4 % | 89.6 / 63.9 % |
+| A and C, only hits inside found rallies | 82.9 / 85.6 % | 84.1 / 92.1 % |
+| D, only hits inside found rallies | 81.8 / 75.0 % | 89.6 / 81.2 % |
+
+Most of D's false hits are between points: players knocking balls to
+each other with the racket, and the ball of the match behind the far
+glass. Hits outside every rally are dropped, which is where the rally
+stage pays for itself. Sound helps (the click of the ball), but many
+club cameras record none: it is used when the recording has it, and
+every number is given without it too.
+
+Tried and dropped: counting moving balls, player speed, stacking a
+second model, ball continuity between chained hits.
+
+## Rallies (2026-12-18)
+
+Rallies labelled in the same windows as the hits (the first hit and
+where the ball goes dead). A found rally is matched to the labelled
+one it overlaps most; start and end are right within 2.5 s.
+
+How a rally is found: the pose of all four players four times a second
+(`padelcam poses`) gives the log-odds that the ball is in play (players
+crouch, raise the racket, follow the ball; between points they walk,
+straighten up, turn away). A stretch in play, with the hits in it and
+up to 2 s before it, is a rally; it ends where the ball stops at the
+net, else 1.1 s after the last hit. An edit cut ends a rally. A fault
+serve leaves no stretch in play: a lone hit from the serve formation is
+a one-serve rally when the ball leaves like a serve (far server: soon
+several heights of the player away; near server: up above the elbows on
+the unbroken path from the hit).
+
+| | rallies found / labelled | start within 2.5 s | end within 2.5 s |
+|---|---|---|---|
+| A (10 min), picture only | 38 / 37 | 33 / 33 | 28 / 33 |
+| A (10 min), picture and sound | 37 / 37 | 32 / 34 | 30 / 34 |
+| C (5 min), picture only | 20 / 22 | 17 / 18 | 18 / 18 |
+| C (5 min), picture and sound | 21 / 22 | 18 / 19 | 18 / 19 |
+| D (5 min), picture only | 18 / 18 | 14 / 17 | 15 / 17 |
+| D (5 min), picture and sound | 18 / 18 | 15 / 17 | 16 / 17 |
+
+A and C: each window left out of training in turn; D: frozen models.
+Median errors are 0.03 to 0.08 s at the start and 0.2 to 0.7 s at the
+end. No found rally overlaps two labelled ones or the next found one
+(the shortest labelled pause is 2.8 s). 1 s was the first tolerance;
+an end is fuzzy (a ball into the net may still roll, a ball out is
+called a moment later), and what the report needs is rallies that do
+not run into each other.
+
+What was tried, in order:
+
+- Ends from the last hit: right whenever the last hit is right. The
+  errors were wrong last hits (dead-ball touches, pats between points
+  chained on, missed hits splitting a rally). A learned end time and a
+  false-hit filter did not help: too few rallies to learn from.
+- The in-play stretch from the players' pose fixed split rallies and
+  cut hits between points.
+- The net stop (the ball breaks its path within 0.7 m of the net and
+  stays within 1.5 m of it for 0.5 s) is precise, no false one among
+  193 hits in play, but ends only about a fifth of the rallies.
+- Edit cuts: C's upload jumps from one point's end to the next serve,
+  which glued pats between points onto the serve. Cuts now end rallies
+  and stop the pose windows: both boundaries within 2.5 s on A and C
+  went from 82 to 86 %.
+- Lone serves: with any lone formation hit taken as a serve, A and C
+  got up to 6 rallies more, most of them false; the server bounces the ball off the floor
+  before serving. The ball's flight tells them apart: it stays at the
+  player, below the elbows. After a bounce D's track can jump to a
+  reflection high up, so only the unbroken path counts. C got one
+  rally back, D one; none false.
+
+Left over: a near server whose ball and racket leave the frame at the
+bottom (A 27:01, D 20:02), and rallies whose serve has no candidate or
+no hitter (C 22:43, 24:14).
+
+## Speed (A 25:00-30:00, 2026-12-18)
+
+Every stage on 5 minutes of A (1080p at 60 fps, processed at 30 fps),
+RTX 3050 laptop GPU (4 GB), 16 CPU threads:
+
+| stage | seconds |
+|---|---|
+| `track` (players, YOLO11s at 960, appearance) | 148 |
+| `ball` (WASB, every processed frame) | 296 |
+| `cuts` | 55 |
+| `players` | 54 |
+| `hit-candidates` (path, pose crops, sound, flight, net stops) | 67 |
+| `poses` (all four players, four times a second) | 52 |
+| `rallies` | 1 |
+| total | 673 |
+
+2.2 times slower than real time; the brief asks for real time. GPU
+memory peaked at 363 MB. Decoding the video is not the cost (5 minutes
+of 1080p60 read in 22 s); the ball network is, at 23 ms a frame, and
+batching windows does not change that (the GPU is busy, not waiting).
+`rallies` used to rebuild the ball track (20 to 28 s); the net stops and
+the ball's flight after each hit are now stored by `hit-candidates`.

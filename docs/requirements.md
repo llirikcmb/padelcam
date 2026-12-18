@@ -222,16 +222,16 @@ match in CVAT); stroke classes against the PadelTracker100 stroke labels
 
 | Check | Footage | Target | Measured |
 |---|---|---|---|
-| Calibration | A, B, C | service and centre lines within 10 px after the lens model; T-mark within 0.5 m | to be measured (A: service line and centre line within 1 px RMS, side walls and net within 10 to 19 px RMS where the floor edge is visible) |
-| Calibration drift | A, B, C | reprojection error of the court lines checked every 10 minutes against the calibration, reported; a knocked camera is detected, not silently mapped | to be measured |
-| Main-view filter (optional) | broadcast reserve | every replay, close-up and crowd shot skipped; the list matches a hand-made list of cuts for 10 minutes | optional |
-| Ball detection | A, C | the ball found within 10 px on at least 80 % of hand-labelled frames where it is visible; false detections under 5 %; before and after fine-tuning on match A | to be measured |
-| Player identity | A (segment with at least one change of ends) | four tracks for the whole segment; every swap after the change of ends recovered within 5 s; identity log matches what a person sees; swaps per hour reported with and without re-ID | to be measured |
-| Hit moments | A, C | hits within 0.3 s of the hand-labelled hits, precision and recall at least 85 % | to be measured |
+| Calibration | A, B, C | service and centre lines within 10 px after the lens model; T-mark within 0.5 m | service and centre lines 0.2 to 1.0 px RMS, all features 0.9 to 1.8 px RMS; the T-mark is not checked on its own (the lines through it are within 1 px) |
+| Calibration drift | A, B, C | reprojection error of the court lines checked every 10 minutes against the calibration, reported; a knocked camera is detected, not silently mapped | drift over the whole recordings 0.8 to 1.0 px (A), 0.3 to 0.6 px (B), 0.2 px (C); a synthetic 6 px shift reads over 3 px |
+| Main-view filter (optional) | broadcast reserve | every replay, close-up and crowd shot skipped; the list matches a hand-made list of cuts for 10 minutes | not built |
+| Ball detection | A, C | the ball found within 10 px on at least 80 % of hand-labelled frames where it is visible; false detections under 5 %; before and after fine-tuning on match A | after fine-tuning on A and C2: A 85.0 % found, 3.7 % false; C 84.1 %, 4.3 %. As published (tennis): A 61.7 %, 19.3 %; C 49.9 %, 1.2 %. Fine-tuned on A only: A 82.3 %, 4.5 %; C 66.8 %, 3.4 % |
+| Player identity | A (segment with at least one change of ends) | four tracks for the whole segment; every swap after the change of ends recovered within 5 s; identity log matches what a person sees; swaps per hour reported with and without re-ID | ten minutes each of A, B (with a change of ends) and C: 0, 1 and 0 wrong crops of 160 with re-ID; label jumps beyond reach 5, 3, 2 without re-ID and none with it; swaps per hour not reported yet |
+| Hit moments | A, C | hits within 0.3 s of the hand-labelled hits, precision and recall at least 85 % | each window left out of training in turn: picture and sound 85.7 % recall, 84.6 % precision; picture only 83.7 %, 77.2 %. Hits inside found rallies: 84.1 %, 92.1 % and 82.9 %, 85.6 % |
 | Stroke classes | PadelTracker100, A | confusion matrix of the five classes on the held-out PadelTracker100 match and on the hand labels of A; `other` share reported; no class silently merged | to be measured |
-| Rallies | A, B, C | rally count within 1 of a hand count over 10 minutes; each hand-counted rally matched by one found rally, none overlapping the next; start and end within 2.5 s | to be measured |
-| Generalisation | C | same pipeline, new calibration only; ball, hits and rallies measured against the 5 hand-labelled minutes and reported next to A | to be measured |
-| Speed | A | 60 minutes processed in under 60 minutes on the RTX 3050, GPU memory under 4 GB | to be measured |
+| Rallies | A, B, C | rally count within 1 of a hand count over 10 minutes; each hand-counted rally matched by one found rally, none overlapping the next; start and end within 2.5 s | A (10 min): 38 found of 37 (picture only), 37 of 37 (with sound); C (5 labelled min): 20 and 21 of 22; no found rally overlaps two labelled ones or the next; start within 2.5 s 98 % (picture only) and 94 % (with sound), end 90 % and 91 %. B has no rally labels |
+| Generalisation | C | same pipeline, new calibration only; ball, hits and rallies measured against the 5 hand-labelled minutes and reported next to A | C needed changes (a ball window from its venue, edit cuts), so the fresh match D is the test, models frozen: ball 89.3 % found, 20.4 % false (the next court's ball through the far glass); hits 81.8 % / 59.4 % (with sound 89.6 % / 63.9 %), inside rallies 81.8 % / 75.0 % (89.6 % / 81.2 %); rallies 18 of 18, start 14 and end 15 of 17 within 2.5 s (with sound 15 and 16) |
+| Speed | A | 60 minutes processed in under 60 minutes on the RTX 3050, GPU memory under 4 GB | not met yet: 5 minutes of A in 673 s, 2.2 times real time; GPU memory 363 MB at most |
 
 Things that must not happen:
 
