@@ -12,7 +12,9 @@ may hold a bounce or a hit, a window rarely does). A window is used only
 if the path fits (RMS under MAX_RMS_PX), the ball moved enough in the
 image to measure anything, and the fit is not one of the far-away
 solutions a nearly straight path allows (those say nothing about the
-depth). A tracklet is outside if most of its usable windows are; without
+depth). A fit below the floor is no flight either (the window holds a
+hit or a bounce): it counts as outside only if no path inside our court
+fits the points as well as a flight should (fit_inside). A tracklet is outside if most of its usable windows are; without
 usable windows it is not judged.
 
 Short or nearly straight tracklets give gravity nothing to measure, so a
@@ -47,6 +49,7 @@ MAX_RMS_PX = 2.0
 MARGIN_M = 0.3  # past the wall line before a ball counts as outside
 FAR_M = 40.0  # fits further than this from the court are not depths
 DEPTHS_M = (3.0, 6.0, 10.0, 15.0, 22.0, 32.0)  # starting guesses
+UNDER_M = 0.5  # a fit this far below the floor is no flight (a hit or bounce inside)
 # faint_and_near, set on match A only: blob mass (heatmap sum at the
 # network's 512x288; it depends on the weights) and how far a line of
 # sight runs in our court
@@ -64,6 +67,29 @@ def _basis(t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return TAU_S * e, G * TAU_S * (t - TAU_S * e)
 
 
+def _projection(KR: np.ndarray, Kt: np.ndarray, uv: np.ndarray, a: np.ndarray):
+    """Residuals and their Jacobian for points P(x) = q(x) + a v, x = (q,
+    v), q a 3-vector made from x[:3] (dq/dx[:3] the identity) and v =
+    x[3:]: (image of P - uv) flattened, and its derivative, (2n, 6)."""
+
+    def residuals(P: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        c = P @ KR.T + Kt
+        z = np.maximum(c[:, 2], 1e-3)
+        img = c[:, :2] / z[:, None]
+        return (img - uv).ravel(), img, z
+
+    def jacobian(img: np.ndarray, z: np.ndarray) -> np.ndarray:
+        # d(c_k / z) / dP = (KR_k - (c_k / z) KR_2) / z, per point
+        dP = (KR[None, :2, :] - img[:, :, None] * KR[None, 2:3, :]) / z[:, None, None]
+        n = len(img)
+        J = np.empty((n, 2, 6))
+        J[:, :, :3] = dP
+        J[:, :, 3:] = dP * a[:, None, None]
+        return J.reshape(2 * n, 6)
+
+    return residuals, jacobian
+
+
 def fit_path(cam: Camera, t: np.ndarray, uv: np.ndarray) -> tuple[np.ndarray, float]:
     """Best 3D path through undistorted image points uv at times t (s):
     (n, 3) positions as (x, y, height) in court metres, and RMS in px."""
@@ -76,10 +102,13 @@ def fit_path(cam: Camera, t: np.ndarray, uv: np.ndarray) -> tuple[np.ndarray, fl
     def path(x):
         return x[:3] + np.outer(a, x[3:]) + np.outer(b, down)
 
+    project, jacobian = _projection(KR, Kt, uv, a)
+
     def residuals(x):
-        c = path(x) @ KR.T + Kt
-        z = np.maximum(c[:, 2], 1e-3)
-        return (c[:, :2] / z[:, None] - uv).ravel()
+        return project(path(x))[0]
+
+    def jac(x):
+        return jacobian(*project(path(x))[1:])
 
     Kinv = np.linalg.inv(cam.K)
     C = -cam.R.T @ cam.t
@@ -93,7 +122,7 @@ def fit_path(cam: Camera, t: np.ndarray, uv: np.ndarray) -> tuple[np.ndarray, fl
     for d in DEPTHS_M:
         p0, p1 = C + ray(0) * d, C + ray(-1) * d
         s = least_squares(
-            residuals, np.r_[p0, (p1 - p0) / span], method="lm", max_nfev=200
+            residuals, np.r_[p0, (p1 - p0) / span], jac=jac, method="lm", max_nfev=200
         )
         rms = float(np.sqrt(np.mean(s.fun**2)))
         if best is None or rms < best[0]:
@@ -102,6 +131,45 @@ def fit_path(cam: Camera, t: np.ndarray, uv: np.ndarray) -> tuple[np.ndarray, fl
     P = path(x)
     P[:, 2] *= -1
     return P, rms
+
+
+def fit_inside(cam: Camera, t: np.ndarray, uv: np.ndarray) -> float:
+    """RMS (px) of the best path through undistorted image points uv at
+    times t (s) whose mean stays inside our court: within the walls'
+    lines and MARGIN_M, between the floor and CEILING_M."""
+    t = t - t[0]
+    a, b = _basis(t)
+    KR = cam.K @ cam.R
+    Kt = cam.K @ cam.t
+    down = np.array([0.0, 0.0, 1.0])  # court z points down
+    ma, mb = a.mean(), b.mean()
+
+    def path(x):
+        p = x[:3] - ma * x[3:] - mb * down  # x[:3] is the mean position
+        return p + np.outer(a, x[3:]) + np.outer(b, down)
+
+    project, jacobian = _projection(KR, Kt, uv, a - ma)
+
+    def residuals(x):
+        return project(path(x))[0]
+
+    def jac(x):
+        return jacobian(*project(path(x))[1:])
+
+    m, vmax = MARGIN_M, 60.0
+    lo = np.array([-m, -m, -CEILING_M, -vmax, -vmax, -vmax])
+    hi = np.array([WIDTH_M + m, LENGTH_M + m, 0.0, vmax, vmax, vmax])
+    C = -cam.R.T @ cam.t
+    d = cam.R.T @ (np.linalg.inv(cam.K) @ np.r_[uv.mean(axis=0), 1.0])
+    d /= np.linalg.norm(d)
+    best = np.inf
+    for depth in DEPTHS_M:
+        p = np.clip(C + d * depth, lo[:3] + 1e-3, hi[:3] - 1e-3)
+        s = least_squares(
+            residuals, np.r_[p, 0.0, 0.0, 0.0], jac=jac, bounds=(lo, hi), max_nfev=300
+        )
+        best = min(best, float(np.sqrt(np.mean(s.fun**2))))
+    return best
 
 
 def outside(cam: Camera, tr: Tracklet, fps: float) -> bool | None:
@@ -133,6 +201,8 @@ def outside(cam: Camera, tr: Tracklet, fps: float) -> bool | None:
             or y < -MARGIN_M
             or y > LENGTH_M + MARGIN_M
         )
+        if out and h < -UNDER_M:
+            out = fit_inside(cam, t[sl], uv[sl]) > MAX_RMS_PX
         outs += bool(out)
         ins += not out
     if ins == outs == 0:

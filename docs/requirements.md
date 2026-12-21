@@ -5,10 +5,8 @@
 > club, the people and the thresholds are invented; the footage is real:
 > three public YouTube recordings filmed from a fixed camera behind and
 > above a padel court (two club replay cameras and one broadcast final),
-> used locally and not redistributed. Labels come from
-> [PadelTracker100](https://doi.org/10.5281/zenodo.17020011) (CC BY 4.0,
-> NTT and University of Oviedo) for what needs no frames, and from our own
-> hand labelling for the acceptance checks. The brief is the single source
+> used locally and not redistributed. Labels come from our own hand
+> labelling. The brief is the single source
 > of truth for the pipeline, the outputs and the acceptance tests in this
 > repository.
 
@@ -22,9 +20,9 @@ and a PC in the office records every booking as a 1080p file at 25 or
 
 We want a program on that office PC that takes the recording of one booking
 and produces what players actually want to see: how many rallies they
-played and how long, how much each of them ran and where they stood, what
-strokes they hit, and a short highlights reel with the best rallies. We do
-not want an app, a cloud subscription or a web dashboard. We want files we
+played and how long, how much each of them ran and where they stood, who
+hit how many shots, the match without the dead time between points, and a
+short highlights reel with the best rallies. We do not want an app, a cloud subscription or a web dashboard. We want files we
 can send to the players ourselves.
 
 Constraints we care about:
@@ -35,8 +33,8 @@ Constraints we care about:
   at the start; staff may type names into a config file for one booking if
   the players agree.
 - Video stays on our PC. The outputs are files; we decide who gets them.
-- Honest output. A stroke the program cannot classify is `other`, not a
-  guess. A number the program cannot measure is left out, not estimated.
+- Honest output. A number the program cannot measure is left out, not
+  estimated.
 - One calibration per court, done once by a staff member by clicking the
   court corners on a still from that camera. After that, a booking is one
   command.
@@ -58,9 +56,9 @@ of them like ours and one harder:
   Manchester 2026, Tapia and Chingotto against Garrido and Aguirre; YouTube,
   1080p at 25 FPS, 57 minutes). One fixed camera behind the back glass, no
   cuts, no lens distortion worth the name, but the glass reflects the crowd
-  and the near players over the court. Professional play gives the stroke
-  classes and the ball tracker a fair test; the reflections test that the
-  player filter does not count ghosts.
+  and the near players over the court. Professional play gives the ball
+  tracker a fair test; the reflections test that the player filter does
+  not count ghosts.
 - Match C: a second club camera at another venue (Explore Padel, YouTube,
   1080p at 25 FPS, 28 minutes, wide-angle lens, transparent walls with
   players on the neighbouring courts in view). The generalisation check:
@@ -80,15 +78,9 @@ of them like ours and one harder:
   and list the skipped segments; this is the one feature that broadcast
   footage needs and club cameras do not.
 
-Labels. The public PadelTracker100 set (two 2022 World Padel Tour finals,
-about 100,000 frames with ball boxes, player boxes with 17 key points, a
-fixed homography with player positions in metres, and stroke events in six
-classes) comes without its videos, which the authors uploaded to YouTube
-and have since made private. It is used where frames are not needed: to
-train and test the stroke classifier on key-point sequences, and as a
-reference for what player positions and stroke counts look like in a real
-match. Ball detections, hits, rallies and identities are checked against
-our own hand labels (CVAT): about 5 minutes of each match.
+Labels. Ball positions, hits, rallies and identities are checked against
+our own hand labels, made with the labelling tools in this repository:
+about 5 minutes of each match.
 
 A ground-level camera, a side camera or a phone held by hand are not in
 scope. We expect the pilot to state that plainly.
@@ -149,54 +141,49 @@ A padel court is 20 x 10 m with the net across the middle, service lines
   shows what fine-tuning on the client's own footage buys.
 - A rally starts when the ball is first hit after a pause and ends when the
   ball has not been hit for 2.5 s or has left the court for good. From the
-  rallies: their count, duration, strokes per rally, the share of the
+  rallies: their count, duration, shots per rally, the share of the
   booking that was active play, and a list of the longest rallies with
   timestamps.
 - Not in the pilot: bounce positions, in/out calls, ball speed in km/h. The
   camera is single and the glass walls bounce the ball in ways a floor
   homography does not capture, so we do not want a number we cannot trust.
 
-## 6. Strokes
+## 6. Shots
 
-- A stroke is the moment the ball changes direction next to a player. The
+- A shot is the moment the ball changes direction next to a player. The
   player who hit it is the one nearest the ball at that moment, checked
-  against the pose (a racket arm extended towards the ball).
-- Each stroke gets a class from the player's pose over about half a second
-  around the hit. The pilot distinguishes five classes, the same taxonomy
-  PadelTracker100 is labelled with, so the classifier can be trained and
-  tested on its 9,000 labelled stroke frames:
-
-  | Class | What it covers |
-  |---|---|
-  | `serve` | the underhand serve that starts a point |
-  | `forehand` | strokes on the forehand side: drives, volleys, lobs, chiquitas |
-  | `backhand` | strokes on the backhand side: drives, volleys, lobs, chiquitas |
-  | `smash` | anything hit above the shoulder: smash, bandeja, víbora |
-  | `other` | drop shots, wall shots that fit no class, and any stroke the model is not confident about |
-
-  We know padel has more stroke types than this. Volleys are not separated
-  from groundstrokes (the report gives the distance from the net at each
-  hit instead, so "hit at the net" is still a number), bandeja, víbora and
-  smash are one class, and wall shots are not told apart. The report lists
-  exactly these classes and the share of `other`; nothing is relabelled to
-  make the table look complete.
-- Per player: stroke counts by class, strokes per rally, which side of the
-  court they hit most from.
+  against the pose (a wrist at the ball, an arm that swings).
+- Per player: shots, rallies played, the distance from the net they hit
+  from.
+- Stroke types (forehand, backhand, smash and so on) are not in the pilot
+  (section 10).
 
 ## 7. Outputs
 
 One command on one recording produces, in a folder named after the booking:
 
-- `report.md` and `report.json`: per-player table (distance, strokes by
-  class, rallies played), rally list with start, end, duration and strokes,
-  identity-recovery log, skipped segments, calibration check values.
-- `heatmap_P1.png` .. `heatmap_P4.png`.
-- `annotated.mp4` at 720p: the recording with player labels, the ball track,
-  stroke labels as they happen and the minimap in a corner. Skipped
-  segments are cut out.
-- `highlights/`: the five longest rallies and the five rallies with the most
-  smashes as separate clips, each with 2 s before and after.
-- `rallies.csv` for anyone who wants to open it in a spreadsheet.
+- `report.html`, one page to open in any browser, and `report.json` with
+  the same numbers: the booking in figures (rallies, active play, shots),
+  a per-player table (shots, rallies they hit in, distance covered, how
+  far from the net they played), a heatmap of where each player stood,
+  the rally lengths, and the longest rallies with their times.
+- `condensed.mp4`: the whole booking without the dead time. Every rally
+  from a second before its first shot to a second after its end, back to
+  back, with the rally number and its returns (shots after the serve)
+  in a corner.
+- `highlights.mp4`: the five rallies with the most shots, each after a
+  short title card, drawn over: player labels, the ball's trail, a flash
+  at every shot, a running count of the returns, and the minimap.
+- Epic mode (`--epic`, for fun): the same reel with captions and an
+  announcer at every other return from the third (Double, Triple, Mega,
+  Monster ...), in a synthetic voice made locally.
+- Data view (`--data-view`): the highlights drawn on a picture of the
+  court rendered from the calibration (floor, lines, glass, net) instead
+  of the recording, with the players as their pose skeletons. It shows
+  what the program sees without a single frame of the footage, so it can
+  be shared where the recording cannot.
+- `rallies.csv` and `hits.csv` for anyone who wants to open them in a
+  spreadsheet.
 
 ## 8. Hardware and performance
 
@@ -217,28 +204,25 @@ One command on one recording produces, in a folder named after the booking:
 Values marked "to be measured" are filled in once the pipeline runs; the
 targets are what we consider a working pilot. Ball, hits, identities and
 rallies are measured against our own hand labels (about 5 minutes of each
-match in CVAT); stroke classes against the PadelTracker100 stroke labels
-(key-point sequences, held-out match) and against the hand labels.
+match).
 
 | Check | Footage | Target | Measured |
 |---|---|---|---|
 | Calibration | A, B, C | service and centre lines within 10 px after the lens model; T-mark within 0.5 m | service and centre lines 0.2 to 1.0 px RMS, all features 0.9 to 1.8 px RMS; the T-mark is not checked on its own (the lines through it are within 1 px) |
 | Calibration drift | A, B, C | reprojection error of the court lines checked every 10 minutes against the calibration, reported; a knocked camera is detected, not silently mapped | drift over the whole recordings 0.8 to 1.0 px (A), 0.3 to 0.6 px (B), 0.2 px (C); a synthetic 6 px shift reads over 3 px |
 | Main-view filter (optional) | broadcast reserve | every replay, close-up and crowd shot skipped; the list matches a hand-made list of cuts for 10 minutes | not built |
-| Ball detection | A, C | the ball found within 10 px on at least 80 % of hand-labelled frames where it is visible; false detections under 5 %; before and after fine-tuning on match A | after fine-tuning on A and C2: A 85.0 % found, 3.7 % false; C 84.1 %, 4.3 %. As published (tennis): A 61.7 %, 19.3 %; C 49.9 %, 1.2 %. Fine-tuned on A only: A 82.3 %, 4.5 %; C 66.8 %, 3.4 % |
+| Ball detection | A, C | the ball found within 10 px on at least 80 % of hand-labelled frames where it is visible; false detections under 5 %; before and after fine-tuning on match A | after fine-tuning on A and C2: A 86.4 % found, 3.9 % false; C 83.9 %, 4.3 %. As published (tennis): A 61.7 %, 19.3 %; C 49.9 %, 1.2 %. Fine-tuned on A only: A 82.3 %, 4.5 %; C 66.8 %, 3.4 % |
 | Player identity | A (segment with at least one change of ends) | four tracks for the whole segment; every swap after the change of ends recovered within 5 s; identity log matches what a person sees; swaps per hour reported with and without re-ID | ten minutes each of A, B (with a change of ends) and C: 0, 1 and 0 wrong crops of 160 with re-ID; label jumps beyond reach 5, 3, 2 without re-ID and none with it; swaps per hour not reported yet |
-| Hit moments | A, C | hits within 0.3 s of the hand-labelled hits, precision and recall at least 85 % | each window left out of training in turn: picture and sound 85.7 % recall, 84.6 % precision; picture only 83.7 %, 77.2 %. Hits inside found rallies: 84.1 %, 92.1 % and 82.9 %, 85.6 % |
-| Stroke classes | PadelTracker100, A | confusion matrix of the five classes on the held-out PadelTracker100 match and on the hand labels of A; `other` share reported; no class silently merged | to be measured |
-| Rallies | A, B, C | rally count within 1 of a hand count over 10 minutes; each hand-counted rally matched by one found rally, none overlapping the next; start and end within 2.5 s | A (10 min): 38 found of 37 (picture only), 37 of 37 (with sound); C (5 labelled min): 20 and 21 of 22; no found rally overlaps two labelled ones or the next; start within 2.5 s 98 % (picture only) and 94 % (with sound), end 90 % and 91 %. B has no rally labels |
-| Generalisation | C | same pipeline, new calibration only; ball, hits and rallies measured against the 5 hand-labelled minutes and reported next to A | C needed changes (a ball window from its venue, edit cuts), so the fresh match D is the test, models frozen: ball 89.3 % found, 20.4 % false (the next court's ball through the far glass); hits 81.8 % / 59.4 % (with sound 89.6 % / 63.9 %), inside rallies 81.8 % / 75.0 % (89.6 % / 81.2 %); rallies 18 of 18, start 14 and end 15 of 17 within 2.5 s (with sound 15 and 16) |
-| Speed | A | 60 minutes processed in under 60 minutes on the RTX 3050, GPU memory under 4 GB | not met yet: 5 minutes of A in 673 s, 2.2 times real time; GPU memory 363 MB at most |
+| Hit moments | A, C | hits within 0.3 s of the hand-labelled hits, precision and recall at least 85 % | A, C and C2 (five windows), each left out of training in turn: picture and sound 89.8 % recall, 80.3 % precision; picture only 86.3 %, 77.4 %. Hits inside found rallies: 88.4 %, 87.8 % and 85.0 %, 88.0 % |
+| Outputs | A | one command gives every file of section 7; the condensed match holds every found rally whole and nothing else; the highlights are the five rallies with the most shots; the data view holds no pixel of the recording | `padelcam report` (in `make demo`) writes report.html, report.json, condensed.mp4, highlights.mp4, rallies.csv and hits.csv into one folder. A 25:00-30:00: condensed 130.5 s = the 18 rallies (94.7 s) with 1 s either side, nothing between them; highlights rallies 5, 8, 9, 3, 13 with 8, 8, 8, 7, 7 shots, every other rally 6 or fewer; the data view is drawn on the rendered court only, the recording's sound left out too |
+| Rallies | A, B, C | rally count within 1 of a hand count over 10 minutes; each hand-counted rally matched by one found rally, none overlapping the next; start and end within 2.5 s | A (15 min): 59 and 59 found of 58 (picture only, with sound); C (5 labelled min): 20 and 21 of 22; C2 (5 min): 23 and 23 of 22; off by 2 in a 5-minute window at most (A 20:00 and C, picture only); no found rally overlaps the next; one overlaps two labelled ones (C2, a fault out and the second serve 1.7 s later); start within 2.5 s 98 % and 99 %, end 87 % and 87 %. B has no rally labels |
+| Generalisation | C | same pipeline, new calibration only; ball, hits and rallies measured against the 5 hand-labelled minutes and reported next to A | C needed changes (a ball window from its venue, edit cuts), so the fresh match D is the test, models frozen: ball 87.9 % found, 16.4 % false (the next court's ball through the far glass); hits 87.0 % / 61.5 % (with sound 90.9 % / 67.3 %), inside rallies 87.0 % / 72.0 % (90.9 % / 77.8 %); rallies 19 found of 18 (with sound 20), start 17 and end 15 of 17 within 2.5 s (with sound 18 and 17 of 18) |
+| Speed | A | 60 minutes processed in under 60 minutes on the RTX 3050, GPU memory under 4 GB | met, narrowly: 5 minutes of A in 284 s, 0.95 times real time (was 673 s); GPU memory 620 MB at most |
 
 Things that must not happen:
 
 - No positions, distances or heatmaps for a segment whose calibration
   failed the check; the segment is listed as unprocessed instead.
-- No stroke label with a confidence below the threshold; it goes to
-  `other`.
 - No person outside the court counted as a player, and no player label
   reassigned to a ball kid or umpire during a pause.
 - No tuning of thresholds on match C. If C needs changes, they are made,
@@ -246,6 +230,10 @@ Things that must not happen:
 
 ## 10. Out of scope for the pilot
 
+- Stroke types. From one camera behind the court, forehand, backhand and
+  overhead strokes cannot be told apart reliably enough to be worth a
+  number, and players asked for the video and the rallies, not for a
+  stroke table. The shots and who hit them are in; their type is not.
 - Point, game and set scoring. We count rallies, not points.
 - Line calls, bounce positions, ball speed in km/h.
 - Automatic court detection. One click session per court is acceptable.

@@ -159,6 +159,12 @@ class BallConfig(BaseModel):
     # blurred ball is often the only sign of it
     threshold: float = Field(default=0.3, gt=0, lt=1)
     half: bool = True
+    # torch.compile the network: about twice as fast, the same heatmaps up
+    # to rounding; compiling takes a minute or two on a machine's first run
+    compile: bool = True
+    # a window of three frames starts every stride-th frame: 1 (every frame
+    # in three windows, averaged) to 3 (each frame in one)
+    stride: int = Field(default=1, ge=1, le=3)
 
 
 class HitsConfig(BaseModel):
@@ -182,6 +188,8 @@ class Settings(BaseModel):
     """Processing settings; `configs/settings.json` overrides the defaults."""
 
     processing_fps: float = Field(default=25.0, gt=0)
+    # people are detected on every n-th processed frame (padelcam.people)
+    people_every: int = Field(default=2, ge=1)
     detector: DetectorConfig = DetectorConfig()
     tracker: TrackerConfig = TrackerConfig()
     players: PlayersConfig = PlayersConfig()

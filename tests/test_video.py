@@ -39,3 +39,48 @@ def test_still(clip):
 def test_probe_missing_file(tmp_path):
     with pytest.raises(FileNotFoundError):
         video.probe(tmp_path / "nope.mp4")
+
+
+def test_prefetch_keeps_order_and_works_ahead(clip):
+    frames = video.frames(clip, step=2)
+    got = list(video.prefetch(frames, lambda f: int(f.image.mean()), ahead=3))
+    assert [f.index for f, _ in got] == list(range(0, 20, 2))
+    assert all(abs(m - f.index * 10) < 8 for f, m in got)
+
+
+def test_prefetch_hands_on_an_error_and_can_stop_early():
+    def items():
+        yield 1
+        yield 2
+        raise ValueError("bad frame")
+
+    it = video.prefetch(items())
+    assert next(it) == (1, None)
+    with pytest.raises(ValueError, match="bad frame"):
+        list(it)
+    endless = video.prefetch(iter(range(10**9)), ahead=2)
+    assert [next(endless)[0] for _ in range(3)] == [0, 1, 2]
+    endless.close()  # the thread stops
+
+
+def test_frames_at_reads_the_wanted_frames_in_order(clip):
+    got = list(video.frames_at(clip, [3, 7, 15]))
+    assert [f for f, _ in got] == [3, 7, 15]
+    assert all(abs(int(im.mean()) - f * 10) < 8 for f, im in got)
+
+
+def test_share_gives_every_use_its_frames(clip):
+    def indices(frames):
+        return [f.index for f in frames]
+
+    got = video.share(video.frames(clip), [(1, indices), (3, indices)], ahead=2)
+    assert got == [list(range(20)), list(range(0, 20, 3))]
+
+
+def test_share_raises_a_use_error_and_stops_the_others(clip):
+    def bad(frames):
+        next(iter(frames))
+        raise RuntimeError("no GPU")
+
+    with pytest.raises(RuntimeError, match="no GPU"):
+        video.share(video.frames(clip), [(1, list), (1, bad)], ahead=1)

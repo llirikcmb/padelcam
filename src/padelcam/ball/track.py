@@ -18,10 +18,21 @@
    bounce or a switch to another ball in the gap bends the path and
    leaves it empty, since a straight line across it puts the ball where
    it never was. Filled points are marked as such.
+
+The choice never goes straight from one tracklet to another faster than
+MAX_JUMP_PX a frame: no ball flies that fast, and such a jump was the
+next court's ball, taken while ours was hidden behind a player.
+Nor does it go to a faint tracklet (a few weak peaks) that the ball
+would have reached across a gap much faster than the tracklet then
+moves: a ball that flies does not stop dead in the air. Those were a
+shoe or a ball of the next court, behind the far glass, caught the
+moment ours went into a hand or behind a racket; they are dropped and
+the choice is made again.
 """
 
 from __future__ import annotations
 
+import bisect
 import itertools
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -37,6 +48,12 @@ MIN_POINTS = 4
 STILL_PX = 12.0
 PEAK_BIAS = 0.35
 MAX_FILL_S = 0.3
+MAX_JUMP_PX = 300.0  # px per frame at 25 fps; a ball in play flies up to ~270
+ARRIVE_S = 1.0  # a switch of tracklets across a gap up to this long is checked:
+ARRIVE_RATIO = 2.0  # the ball may cross the gap at most this many times as fast
+ARRIVE_PX = 10.0  # (plus this, px per frame at 25 fps) as the new tracklet moves
+ARRIVE_W = 1.0  # checked only for a tracklet lighter than this (a few faint peaks)
+ARRIVE_ROUNDS = 5  # drop and choose again at most this many times
 FILL_SIDE = 4  # seen points each side of a gap the fill is fitted to
 FILL_MIN_SIDE = 2  # fewer on a side: the path cannot be checked, no fill
 FILL_RMS_PX = 3.0
@@ -155,7 +172,9 @@ def _eligible(t: Tracklet) -> bool:
     return len(t.frames) >= MIN_POINTS and t.extent >= STILL_PX and t.weight > 0
 
 
-def choose(tracks: list[Tracklet], n_frames: int) -> list[tuple[int, int] | None]:
+def choose(
+    tracks: list[Tracklet], n_frames: int, fps: float = 25.0
+) -> list[tuple[int, int] | None]:
     """Which tracklet is the ball in each frame: (tracklet index, point
     index) or None. Short, still and weightless tracklets are left out.
 
@@ -166,7 +185,8 @@ def choose(tracks: list[Tracklet], n_frames: int) -> list[tuple[int, int] | None
     overlap the ball goes to the stronger one frame by frame instead of the
     longer one taking all (a ball of the next court lying in view through a
     serve no longer hides the served ball). OVERLAP frames at either end are
-    free, since a hit frame may sit in both tracklets.
+    free, since a hit frame may sit in both tracklets. Going straight from
+    one tracklet to another faster than MAX_JUMP_PX a frame is not allowed.
     """
     idx = [k for k, t in enumerate(tracks) if _eligible(t)]
     good = [tracks[k] for k in idx]
@@ -188,6 +208,20 @@ def choose(tracks: list[Tracklet], n_frames: int) -> list[tuple[int, int] | None
     def enter(k: int, i: int) -> float:
         return 0.0 if k == none or i <= good[k].first + OVERLAP else CUT_COST
 
+    fast = MAX_JUMP_PX * 25.0 / fps
+
+    def jump(o: int, k: int, i: int) -> bool:
+        """Whether going from o (at i - 1) to k (at i) is faster than a ball."""
+        if o == none or k == none:
+            return False
+        a, b = good[o], good[k]
+        ja = bisect.bisect_right(a.frames, i - 1) - 1
+        jb = bisect.bisect_left(b.frames, i)
+        if ja < 0 or jb >= len(b.frames):
+            return False
+        (x0, y0), (x1, y1) = a.xy[ja], b.xy[jb]
+        return bool(np.hypot(x1 - x0, y1 - y0) > fast * (b.frames[jb] - a.frames[ja]))
+
     score: dict[int, float] = {none: 0.0}
     back: list[dict[int, int]] = []
     for i in range(n_frames):
@@ -199,7 +233,9 @@ def choose(tracks: list[Tracklet], n_frames: int) -> list[tuple[int, int] | None
         for k in live:
             frm, val = k, score.get(k, -np.inf)
             for o, v in score.items():
-                if o != k and v - leave(o, i) - enter(k, i) > val:
+                if o == k or jump(o, k, i):
+                    continue
+                if v - leave(o, i) - enter(k, i) > val:
                     frm, val = o, v - leave(o, i) - enter(k, i)
             new[k] = val + (0.0 if k == none else gain[k].get(i, 0.0))
             bp[k] = frm
@@ -227,13 +263,51 @@ def ball_track(
     tracks = tracklets(cands, fps)
     if reject is not None:
         tracks = [t for t in tracks if not (_eligible(t) and reject(t))]
+    picks = choose(tracks, len(cands), fps)
+    for _ in range(ARRIVE_ROUNDS):
+        bad = _teleports(tracks, picks, fps)
+        if not bad:
+            break
+        tracks = [t for j, t in enumerate(tracks) if j not in bad]
+        picks = choose(tracks, len(cands), fps)
     out: list[BallPoint | None] = [None] * len(cands)
-    for i, c in enumerate(choose(tracks, len(cands))):
+    for i, c in enumerate(picks):
         if c is not None:
             t = tracks[c[0]]
             x, y = t.xy[c[1]]
             out[i] = BallPoint(x, y, True, t.id)
     _fill(out, round(MAX_FILL_S * fps))
+    return out
+
+
+def _speed(t: Tracklet) -> float:
+    """The tracklet's median speed, px per frame."""
+    f = np.asarray(t.frames, float)
+    xy = np.asarray(t.xy, float)
+    return float(np.median(np.hypot(*np.diff(xy, axis=0).T) / np.diff(f)))
+
+
+def _teleports(
+    tracks: list[Tracklet], picks: list[tuple[int, int] | None], fps: float
+) -> set[int]:
+    """Faint chosen tracklets (under ARRIVE_W) that the ball, last seen up
+    to ARRIVE_S before on another tracklet, would have reached much faster
+    than they then move (ARRIVE_RATIO, ARRIVE_PX)."""
+    near = round(ARRIVE_S * fps)
+    slack = ARRIVE_PX * 25.0 / fps
+    out = set()
+    prev = None  # (frame, tracklet, x, y) of the last chosen point
+    for i, c in enumerate(picks):
+        if c is None:
+            continue
+        t = tracks[c[0]]
+        x, y = t.xy[c[1]]
+        switch = prev is not None and prev[1] != c[0] and i - prev[0] <= near
+        if switch and t.weight < ARRIVE_W:
+            fast = np.hypot(x - prev[2], y - prev[3]) / (i - prev[0])
+            if fast > ARRIVE_RATIO * _speed(t) + slack:
+                out.add(c[0])
+        prev = (i, c[0], x, y)
     return out
 
 

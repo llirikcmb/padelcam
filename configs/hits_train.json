@@ -1,5 +1,7 @@
 [
   {"candidates": "data/hits/match_a_1200.jsonl", "labels": "data/labels/hits_a_1200.csv"},
   {"candidates": "data/hits/match_a_1500.jsonl", "labels": "data/labels/hits_a_1500.csv"},
-  {"candidates": "data/hits/match_c_1200.jsonl", "labels": "data/labels/hits_c_1200.csv"}
+  {"candidates": "data/hits/match_a_2400.jsonl", "labels": "data/labels/hits_a_2400.csv"},
+  {"candidates": "data/hits/match_c_1200.jsonl", "labels": "data/labels/hits_c_1200.csv"},
+  {"candidates": "data/hits/match_c2_1800.jsonl", "labels": "data/labels/hits_c2_1800.csv"}
 ]

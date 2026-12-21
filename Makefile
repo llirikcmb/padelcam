@@ -10,17 +10,20 @@ setup: ## install, download match A and the trained models: all that `make demo`
 	scripts/get_samples.sh match_a
 	scripts/get_models.sh
 
-demo: ## every stage on 5 minutes of match A (25:00-30:00); rallies in data/rallies/
-	$(MAKE) track ball cuts players hit-candidates poses rallies MATCH=match_a START=1500 DURATION=300
+demo: ## every stage on 5 minutes of match A (25:00-30:00); report and videos in data/report/
+	$(MAKE) stages MATCH=match_a START=1500 DURATION=300
+	$(MAKE) report MATCH=match_a START=1500 DURATION=300
+
+stages: ## every analysis stage on $(MATCH) from START for DURATION seconds (hit candidates and poses side by side)
+	$(MAKE) scan players
+	$(MAKE) -j2 hit-candidates poses
+	$(MAKE) rallies
 
 samples: ## download the match recordings from YouTube into data/samples/ (about 4 GB)
 	scripts/get_samples.sh
 
 models: ## download the trained models into models/ and check their checksums
 	scripts/get_models.sh
-
-labels: ## download the PadelTracker100 labels from Zenodo into data/padeltracker100/ (70 MB)
-	scripts/get_labels.sh
 
 MATCH ?= match_a
 # match A's replay camera has its distortion centre off the frame centre
@@ -41,6 +44,12 @@ fit: ## refine the rough points from the court lines, write configs/court_$(MATC
 
 drift: ## court lines every 10 minutes of $(MATCH) against its calibration
 	uv run padelcam drift data/samples/$(MATCH).mp4 --court configs/court_$(MATCH).json
+
+scan: ## stages 1-3 in one pass over the video: people, ball candidates, edit cuts (GPU)
+	@mkdir -p data/tracks data/ball data/cuts data/cal
+	uv run padelcam scan data/samples/$(MATCH).mp4 --tracks data/tracks/$(MATCH)_$(START).jsonl \
+	  --ball data/ball/$(MATCH)_$(START).jsonl --cuts data/cuts/$(MATCH)_$(START).json \
+	  --start $(START) --duration $(DURATION) --plate data/cal/$(MATCH)_plate.png
 
 track: ## stage 1, people, on data/samples/$(MATCH).mp4 from START for DURATION seconds (GPU)
 	@mkdir -p data/tracks data/cal
@@ -66,6 +75,7 @@ players: ## stage 4, players, positions and the debug video for that stretch
 # the recordings are fetched without sound; scripts/get_samples.sh can add it
 AUDIO_match_a = --audio data/samples/match_a.audio.m4a
 AUDIO_match_c = --audio data/samples/match_c.audio.m4a
+AUDIO_match_c2 = --audio data/samples/match_c2.audio.m4a
 AUDIO_match_d = --audio data/samples/match_d.audio.m4a
 hit-candidates: ## stage 5, ball path breaks, hitter, pose and sound for that stretch (GPU)
 	@mkdir -p data/hits
@@ -87,10 +97,19 @@ rallies: ## stage 7, rallies and their hits (needs models/inplay.pkl from `padel
 	  --cuts data/cuts/$(MATCH)_$(START).json \
 	  --out data/rallies/$(MATCH)_$(START).csv --hits-out data/rallies/$(MATCH)_$(START)_hits.csv
 
+# REPORT_ARGS=--epic, --data-view or both for a second highlights video
+REPORT_ARGS ?=
+report: ## stage 8, report.html and .json, the condensed match and the highlights of that stretch
+	uv run padelcam report data/rallies/$(MATCH)_$(START).csv --hits data/rallies/$(MATCH)_$(START)_hits.csv \
+	  --positions data/positions/$(MATCH)_$(START).jsonl --ball data/ball/$(MATCH)_$(START).jsonl \
+	  --court configs/court_$(MATCH).json --tracks data/tracks/$(MATCH)_$(START).jsonl \
+	  --cuts data/cuts/$(MATCH)_$(START).json $(AUDIO_$(MATCH)) \
+	  --out data/report/$(MATCH)_$(START) $(REPORT_ARGS)
+
 test: ## run the test suite
 	uv run pytest -q
 
 lint: ## ruff check and format check
 	uv run ruff check . && uv run ruff format --check .
 
-.PHONY: help setup demo samples models labels probe calibrate fit drift track ball cuts players hit-candidates hits poses rallies test lint
+.PHONY: help setup demo stages scan samples models probe calibrate fit drift track ball cuts players hit-candidates hits poses rallies report test lint

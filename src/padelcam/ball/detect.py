@@ -1,16 +1,17 @@
 """Ball candidates per frame from a heatmap network (WASB).
 
 The network sees three consecutive frames at 512 x 288 and returns a
-heatmap for each; every frame is seen in three windows (as the last, the
-middle and the first frame), and its three heatmaps are averaged, which
-is steadier than WASB's own step of three at three times the compute (the
-network is small; decoding the video costs more). Peaks above `threshold`
+heatmap for each. A window starts every `stride`-th frame: at stride 1
+every frame is seen in three windows (as the last, the middle and the
+first frame) and its three heatmaps are averaged, steadier than WASB's
+own stride of three at three times the compute. Peaks above `threshold`
 become candidates with the heatmap mass as score; choosing the ball among
 them is the tracker's job (padelcam.ball.track).
 """
 
 from __future__ import annotations
 
+import logging
 from collections import deque
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
@@ -20,7 +21,11 @@ import cv2
 import numpy as np
 import torch
 
+from padelcam import video as vid
 from padelcam.ball import wasb
+
+log = logging.getLogger(__name__)
+COMPILE_MODE = "max-autotune-no-cudagraphs"  # torch.compile; see BallDetector
 
 
 @dataclass
@@ -63,66 +68,89 @@ class BallDetector:
         device: str | None = None,
         threshold: float = 0.5,
         half: bool = True,
+        compile: bool = False,
+        stride: int = 1,
     ) -> None:
+        """`compile`: also compile the network (torch.compile, on the GPU
+        only): about twice as fast again, for a minute or two of compiling
+        on the first run of a machine (cached after); if compiling fails,
+        the network runs as it is."""
         self.device = torch.device(
             device or ("cuda" if torch.cuda.is_available() else "cpu")
         )
-        self.net = wasb.load(weights, self.device)
         self.half = half and self.device.type == "cuda"
-        if self.half:
-            self.net.half()
+        self.net = wasb.for_inference(wasb.load(weights, self.device), self.half)
+        if compile and self.device.type == "cuda":
+            self.net = _Compiled(self.net)
+        if not 1 <= stride <= wasb.FRAMES:
+            raise ValueError(f"stride must be 1 to {wasb.FRAMES}")
+        self.stride = stride
         self.threshold = threshold
         mean = torch.tensor(wasb.MEAN, device=self.device).view(3, 1, 1)
         std = torch.tensor(wasb.STD, device=self.device).view(3, 1, 1)
         self._norm = (mean, std)
 
     def _prep(self, image: np.ndarray) -> torch.Tensor:
-        """One frame as the network wants it: resized, RGB, normalised."""
-        small = cv2.resize(image, wasb.INPUT_WH, interpolation=cv2.INTER_AREA)
-        t = torch.from_numpy(small[:, :, ::-1].copy()).to(self.device)
+        """One frame as the network wants it: resized (unless `small`
+        already did), RGB, normalised."""
+        t = torch.from_numpy(small(image)[:, :, ::-1].copy()).to(self.device)
         t = t.permute(2, 0, 1).float() / 255.0
         mean, std = self._norm
         return (t - mean) / std
 
     @torch.no_grad()
     def heatmaps(self, images: Iterable[np.ndarray]) -> Iterator[np.ndarray]:
-        """Averaged heatmap (288 x 512, 0..1) for every frame, in order.
-        The first and last frames are padded by repeating them."""
-        window: deque[torch.Tensor] = deque(maxlen=wasb.FRAMES)
+        """Averaged heatmap (288 x 512, 0..1) for every frame, in order: of
+        the windows of three frames that start every `stride`-th frame,
+        those that cover it (three at stride 1, one at stride 3). Frames
+        before the first and after the last repeat them."""
+        n = wasb.FRAMES
+        stride = self.stride
+        seen: dict[int, torch.Tensor] = {}  # the frames a window may still need
         acc: dict[int, list[np.ndarray]] = {}
+        sent = 0  # frames yielded
+        nxt = 0  # the next window starts at this frame
         k = -1
-        last = None
 
-        def run(base: int):
-            x = torch.cat(list(window)).unsqueeze(0)
+        def run(base: int, last: int):
+            x = torch.cat([seen[min(max(base + j, 0), last)] for j in range(n)])
+            x = x.unsqueeze(0)
             if self.half:
                 x = x.half()
+            x = x.contiguous(memory_format=torch.channels_last)
             hm = torch.sigmoid(self.net(x).float())[0].cpu().numpy()
-            for j in range(wasb.FRAMES):
+            for j in range(n):
                 acc.setdefault(base + j, []).append(hm[j])
 
         for k, image in enumerate(images):
-            t = self._prep(image)
-            last = t
-            if k == 0:
-                window.extend([t, t])  # frame 0 also as frames -2, -1
-            window.append(t)
-            run(k - 2)
-            done = k - 2
-            if done >= 0:
-                yield np.mean(acc.pop(done), axis=0)
-            acc.pop(done - 1, None)
-        if last is None:
+            seen[k] = self._prep(image)
+            seen.pop(k - n, None)
+            base = k - (n - 1)  # the window that ends at this frame
+            if base % stride == 0:
+                run(base, k)
+            nxt = base // stride * stride + stride
+            while sent < nxt and sent <= k:  # no later window covers it
+                yield np.mean(acc.pop(sent), axis=0)
+                sent += 1
+            for j in [j for j in acc if j < sent]:  # before the first frame
+                del acc[j]
+        if k < 0:
             return
-        for pad in range(2):  # the last frame repeated, to finish k-1 and k
-            window.append(last)
-            run(k - 1 + pad)
-            if k - 1 + pad >= 0:  # a one-frame video has no frame k - 1
-                yield np.mean(acc.pop(k - 1 + pad), axis=0)
+        for base in range(nxt, k + 1):  # windows past the last frame
+            if base % stride == 0:
+                run(base, k)
+        while sent <= k:
+            yield np.mean(acc.pop(sent), axis=0)
+            sent += 1
 
-    def detect(self, images: Iterable[np.ndarray]) -> Iterator[list[Candidate]]:
-        """Candidates for every frame, in full-frame pixels."""
+    def detect(
+        self, images: Iterable[np.ndarray], frame_wh: tuple[int, int] | None = None
+    ) -> Iterator[list[Candidate]]:
+        """Candidates for every frame, in full-frame pixels. Frames already
+        made `small` need the full frame's (width, height) as `frame_wh`."""
         scale = None
+        if frame_wh is not None:
+            scale = (frame_wh[0] / wasb.INPUT_WH[0], frame_wh[1] / wasb.INPUT_WH[1])
         for image, hm in _tee_shape(images, self.heatmaps):
             if scale is None:
                 h, w = image
@@ -131,6 +159,31 @@ class BallDetector:
                 Candidate(x * scale[0], y * scale[1], s, p)
                 for x, y, s, p in blobs(hm, self.threshold)
             ]
+
+
+def small(image: np.ndarray) -> np.ndarray:
+    """A frame at the network's input size (as it is if it already is)."""
+    if image.shape[1::-1] == wasb.INPUT_WH:
+        return image
+    return cv2.resize(image, wasb.INPUT_WH, interpolation=cv2.INTER_AREA)
+
+
+class _Compiled:
+    """A network compiled on its first call (torch.compile, COMPILE_MODE),
+    run as it is if compiling fails."""
+
+    def __init__(self, net: torch.nn.Module):
+        self.net = net
+        self.compiled = torch.compile(net, mode=COMPILE_MODE)
+
+    def __call__(self, x: torch.Tensor) -> torch.Tensor:
+        if self.compiled is not None:
+            try:
+                return self.compiled(x)
+            except Exception as e:  # noqa: BLE001 - any failure: run it as it is
+                log.warning("ball network not compiled (%s); running it as it is", e)
+                self.compiled = None
+        return self.net(x)
 
 
 def _tee_shape(images: Iterable[np.ndarray], fn):
@@ -178,27 +231,42 @@ def run(
     step: int,
     start_s: float = 0.0,
     end_s: float | None = None,
+    compile: bool = False,
+    frames: Iterable[vid.Frame] | None = None,
+    stride: int = 1,
 ) -> tuple[int, int, float]:
     """`padelcam ball`: candidates of every `step`-th frame, each with its
     contrast against the frames around it (padelcam.ball.contrast), one
     JSON line per frame after a header. Frames processed, frames with a
-    candidate, and the frame rate they stand for."""
+    candidate, and the frame rate they stand for. `frames`: those frames
+    already decoded (see video.share)."""
     import json
     import math
 
-    from padelcam import video as vid
     from padelcam.ball.contrast import OFFSETS_S, Buffer
 
-    det = BallDetector(weights, threshold=threshold, half=half)
+    det = BallDetector(
+        weights, threshold=threshold, half=half, compile=compile, stride=stride
+    )
     info = vid.probe(video)
     fps = info.fps / step
     stamps: list[tuple[int, float]] = []
     buf = Buffer(fps)
 
-    def images():
-        for fr in vid.frames(video, step=step, start_s=start_s, end_s=end_s):
+    smalls: deque[np.ndarray] = deque()
+
+    if frames is None:
+        frames = vid.frames(video, step=step, start_s=start_s, end_s=end_s)
+
+    def images():  # decoded and made small in a thread of their own
+        for fr, sm in vid.prefetch(frames, lambda fr: small(fr.image)):
             stamps.append((fr.index, fr.t_s))
+            smalls.append(sm)
             yield fr.image
+
+    def small_images():  # the full frames go to the contrast buffer
+        for _ in buf.tap(images()):
+            yield smalls.popleft()
 
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     n = seen = 0
@@ -209,6 +277,7 @@ def run(
             "fps": fps,
             "weights": str(weights),
             "threshold": threshold,
+            "stride": stride,
             "contrast_offsets_s": list(OFFSETS_S),
         }
         f.write(json.dumps({"header": header}) + "\n")
@@ -233,7 +302,8 @@ def run(
                     json.dumps({"frame": index, "t": round(t_s, 3), "c": row}) + "\n"
                 )
 
-        for k, cands in enumerate(det.detect(buf.tap(images()))):
+        frame_wh = (info.width, info.height)
+        for k, cands in enumerate(det.detect(small_images(), frame_wh)):
             buf.push(k, [(c.x, c.y, c) for c in cands])
             write((k, [c for *_, c in row], v) for k, row, v in buf.ready())
         write((k, [c for *_, c in row], v) for k, row, v in buf.flush())

@@ -57,3 +57,13 @@ def test_a_see_through_blob_near_the_camera_is_a_reflection():
     assert flight.ghost(cam, near) is False
     near.contrast = [float("nan")] * 8  # written before contrast existed
     assert flight.ghost(cam, near) is False
+
+
+def test_a_path_kept_inside_our_court_fits_only_our_ball():
+    cam = Camera.from_court(synthetic())
+    for start, fits in (((3.0, 14.0, 1.0), True), ((-6.0, 8.0, 1.0), False)):
+        tr = thrown(cam, start, (1.0, -11.0, 5.0))
+        t = np.asarray(tr.frames, float) / 25.0
+        uv = cam.lens.undistort(np.asarray(tr.xy))[: flight.WINDOW]
+        rms = flight.fit_inside(cam, t[: flight.WINDOW], uv)
+        assert (rms < 0.5) if fits else (rms > flight.MAX_RMS_PX)

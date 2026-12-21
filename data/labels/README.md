@@ -13,7 +13,9 @@ frame numbers and times are of those files. Used to train the models
 | `ball_eval_d.csv` | D 20:00-25:00 | measuring the ball (fresh match) |
 | `hits_a_1200.csv` | A 20:00-25:00 | training hits and rallies |
 | `hits_a_1500.csv` | A 25:00-30:00 | training hits and rallies |
+| `hits_a_2400.csv` | A 40:00-45:00 | training hits and rallies |
 | `hits_c_1200.csv` | C 20:00-25:00 | training hits and rallies |
+| `hits_c2_1800.csv` | C2 30:00-35:00 | training hits and rallies |
 | `hits_d_1200.csv` | D 20:00-25:00 | measuring hits and rallies (fresh match) |
 
 **Ball** (`tools/ball_labeler.py`, disputed frames then gone over with

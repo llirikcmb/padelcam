@@ -2,12 +2,19 @@
 
 Match analysis from one fixed padel-court camera, offline: who the four
 players are and where they move, where the ball is, every shot and
-every rally. A worked case in sports video analytics: a club's brief
-([docs/requirements.md](docs/requirements.md)), solved and measured
-against it.
+every rally, and from that a match report, the match without the dead
+time and a highlights reel. A worked case in sports video analytics: a
+club's brief ([docs/requirements.md](docs/requirements.md)), solved and
+measured against it.
 
-Work in progress: stroke classes, the match report and processing speed
-are next.
+![Highlights in the data view](docs/media/serious.gif)
+
+*A highlight as the program sees it: the court rendered from the
+camera calibration, the players as their pose skeletons, the ball's
+trail, the return counter and a minimap. No frame of the recording is in
+it; the same reel over the video is what a club would get.*
+
+Work in progress: processing speed is next.
 
 ## What it finds
 
@@ -22,19 +29,42 @@ are next.
   ball is dead, with its shots. A fault serve is a rally of its own, so
   a point with a second serve has two.
 
+## What you get
+
+One folder per booking:
+
+- `report.html` (and `report.json`): rallies, how much of the time the
+  ball was in play, shots; per player shots, distance covered, how far
+  from the net they played and a heatmap of where they stood; shots per
+  rally and the longest rallies.
+- `condensed.mp4`: the booking without the dead time between points;
+  5 minutes of match A become 2.
+- `highlights.mp4`: the five rallies with the most shots, each after a
+  title card, with the players, the ball, the shots and a minimap drawn
+  on.
+- `rallies.csv`, `hits.csv` for a spreadsheet.
+
+![The match report](docs/media/report.png)
+
+And for fun, epic mode (`--epic`): an arena announcer calls the rally
+as the returns add up, every other one from a double kill at the third
+to a monster kill at the ninth, in a synthetic voice.
+
+![Epic mode, in the data view](docs/media/epic.gif)
+
 ## Results
 
-Measured against hand labels. A and C: three 5-minute windows, each
-scored by models trained without it. D: a fresh match at a new venue,
-nothing tuned on it.
+Measured against hand labels. A, C and C2: five 5-minute windows, each
+scored by models trained without it (the ball: two windows). D: a fresh
+match at a new venue, nothing tuned on it.
 
-| check | A and C | D (fresh match) | brief's target |
+| check | A, C and C2 | D (fresh match) | brief's target |
 |---|---|---|---|
-| ball found / false | 84-85 % / 4 % | 89 % / 20 % | ≥ 80 % / < 5 % |
-| shots recall / precision | 84 % / 92 % | 90 % / 81 % | ≥ 85 % / ≥ 85 % |
-| rallies found / labelled | 58 / 59 | 18 / 18 | within 1 per 10 min |
-| rally start / end within 2.5 s | 94 % / 91 % | 88 % / 94 % | |
-| speed | 2.2 × real time | | ≤ real time |
+| ball found / false | 84-86 % / 4 % | 88 % / 16 % | ≥ 80 % / < 5 % |
+| shots recall / precision | 88 % / 88 % | 91 % / 78 % | ≥ 85 % / ≥ 85 % |
+| rallies found / labelled | 103 / 102 | 20 / 18 | within 1 per 10 min |
+| rally start / end within 2.5 s | 99 % / 87 % | 100 % / 94 % | |
+| speed | 0.95 × real time | | ≤ real time |
 
 Shots and rallies here use the sound. Without it, and every other check:
 [the brief's table](docs/requirements.md#9-acceptance-on-the-stand-in-footage)
@@ -43,9 +73,9 @@ and [docs/measurements.md](docs/measurements.md).
 ## How it works
 
 ```
-recording ──► track ──► players ──┬──► hit-candidates ──► rallies ──► rallies.csv
-         ──► cuts ─────┘          │          ▲               ▲
-         ──► ball ────────────────┼──────────┘               │
+recording ──► track ──► players ──┬──► hit-candidates ──► rallies ──► report ──► report.html
+         ──► cuts ─────┘          │          ▲               ▲                   condensed.mp4
+         ──► ball ────────────────┼──────────┘               │                   highlights.mp4
                                   └──► poses ────────────────┘
 ```
 
@@ -57,6 +87,7 @@ recording ──► track ──► players ──┬──► hit-candidates �
 | `hit-candidates` | where the ball changes direction, who is at it, their arm swing, the sound of the ball on the racket |
 | `poses` | every player's pose four times a second |
 | `rallies` | whether the ball is in play, from the players' poses; the hits and the rallies chosen |
+| `report` | the report page and the videos; `--epic` adds the announcer, `--data-view` draws on the rendered court |
 
 Each stage in detail: [docs/pipeline.md](docs/pipeline.md).
 
@@ -66,16 +97,22 @@ Needs [uv](https://docs.astral.sh/uv/) and an NVIDIA GPU with 4 GB.
 
 ```bash
 make setup   # install, download match A (1.4 GB) and the trained models
-make demo    # every stage on 5 minutes of match A, about 15 minutes on an RTX 3050
+make demo    # every stage on 5 minutes of match A, about 8 minutes on an RTX 3050
 ```
 
-The results land in `data/`:
+The results land in `data/report/match_a_1500/`:
 
 ```
-data/rallies/match_a_1500.csv        rallies: start, end, how it ended, number of shots
-data/rallies/match_a_1500_hits.csv   shots: time, player, side of the net, ball position, rally
-data/debug/match_a_1500.mp4          the video with the court, the players and a minimap
+report.html        the match report; report.json has the same numbers
+condensed.mp4      every rally back to back
+highlights.mp4     the five rallies with the most shots
+rallies.csv        rallies: start, end, how it ended, number of shots
+hits.csv           shots: time, player, side of the net, ball position, rally
 ```
+
+`make report MATCH=match_a START=1500 REPORT_ARGS="--epic"` adds
+`highlights_epic.mp4`; `--data-view` the same reel on the rendered
+court, both together `highlights_epic_data.mp4`.
 
 The same, stage by stage:
 
@@ -83,8 +120,9 @@ The same, stage by stage:
 uv sync                          # install
 make samples                     # all five recordings (about 4 GB); scripts/get_samples.sh match_a for one
 make models                      # trained models, each checked against configs/models.sha256
-make track ball cuts players MATCH=match_a START=1500 DURATION=300   # players, ball, edit cuts
-make hit-candidates poses rallies MATCH=match_a START=1500          # shots and rallies
+make scan players MATCH=match_a START=1500 DURATION=300   # players, ball, edit cuts in one pass
+make hit-candidates poses rallies MATCH=match_a START=1500  # shots and rallies
+make report MATCH=match_a START=1500                                # report and videos
 ```
 
 The five matches are calibrated already (`configs/court_*.json`); a new
@@ -99,7 +137,7 @@ our labels: [docs/pipeline.md](docs/pipeline.md#training-and-measuring).
 | YOLO11s | players | COCO, as published | AGPL-3.0 |
 | YOLO11s-pose | who played the shot, arm swing, ball in play | COCO, as published | AGPL-3.0 |
 | WASB (HRNet) | ball | the authors' tennis weights, fine-tuned on 5 labelled minutes each of matches A and C2 | code MIT; weights from the authors' repository |
-| shot scorer, in-play model | shots, rallies | our labels: A 20:00, A 25:00, C 20:00, 5 minutes each | ours |
+| shot scorer, in-play model | shots, rallies | our labels: A 20:00, 25:00 and 40:00, C 20:00, C2 30:00, 5 minutes each | ours |
 
 ## Footage and licences
 
@@ -111,7 +149,11 @@ our labels: [docs/pipeline.md](docs/pipeline.md#training-and-measuring).
 - The trained models are release files of this repository
   (`make models`). The ball detector is fine-tuned from WASB's tennis
   weights, © 2023 NTT Communications, MIT licence.
-- Stroke labels will come from
-  [PadelTracker100](https://doi.org/10.5281/zenodo.17020011) (CC BY 4.0,
-  NTT and University of Oviedo).
+- The GIFs and the report picture above contain no footage: the court
+  is rendered from the calibration, the players drawn from their poses.
+- Text in the videos is Noto Sans (SIL Open Font License,
+  `src/padelcam/assets/fonts`). Epic mode's voice lines are a reference
+  recording of the phrases converted into Kokoro-82M's preset voice
+  `am_onyx` with Chatterbox VC (MIT); how, and with what:
+  [src/padelcam/assets/epic](src/padelcam/assets/epic/README.md).
 - The code is AGPL-3.0, because it builds on Ultralytics.

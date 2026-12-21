@@ -49,6 +49,48 @@ def test_a_ball_left_at_the_net_ends_the_rally():
     assert abs(r.end - (12.2 - rallies.NET_EARLY_S)) < 1e-9
 
 
+def test_a_serve_after_a_ball_left_at_the_net_starts_the_next_rally():
+    t = np.arange(0, 40, 0.25)
+    lo = np.where((t >= 10) & (t < 25), 2.0, -5.0)
+    fault, pat, serve, back = cand(10.5), cand(13.0), cand(15.0), cand(16.5, False)
+    serve.features.update(formation=1.0, serve_rise=1.0)
+    first, second = rallies.assemble([fault, pat, serve, back], t, lo, stops=[11.5])
+    assert first.hits == [fault] and first.end_by == rallies.BY_NET
+    assert second.hits == [serve, back] and second.start == 15.0
+
+
+def test_a_caught_ball_ends_the_rally_and_its_touches_are_dropped():
+    t = np.arange(0, 40, 0.25)
+    lo = np.where((t >= 10) & (t < 25), 2.0, -5.0)
+    a, b = cand(10.5), cand(11.5, False)
+    at_catch, pat = cand(13.95), cand(14.5)  # the catch itself, a dead-ball touch
+    serve, back = cand(17.0), cand(18.5, False)
+    serve.features.update(formation=1.0, serve_rise=1.0)
+    first, second = rallies.assemble(
+        [a, b, at_catch, pat, serve, back], t, lo, catches=[14.0]
+    )
+    assert first.hits == [a, b] and first.end_by == rallies.BY_CATCH
+    assert first.end == 14.0
+    assert second.hits == [serve, back]
+
+
+def test_one_touch_and_caught_is_no_rally():
+    t = np.arange(0, 40, 0.25)
+    lo = np.where((t >= 10) & (t < 14), 2.0, -5.0)
+    assert rallies.assemble([cand(10.5)], t, lo, catches=[11.5]) == []
+    serve = cand(10.5)
+    serve.features.update(formation=1.0, serve_rise=1.0)
+    (r,) = rallies.assemble([serve], t, lo, catches=[11.5])
+    assert r.end_by == rallies.BY_CATCH and r.end == 11.5
+
+
+def test_a_rally_ends_by_the_next_start():
+    a = rallies.Rally(10.0, 14.0, [cand(10.0)], rallies.BY_LAST_HIT)
+    b = rallies.Rally(13.5, 16.0, [cand(13.5)], rallies.BY_LAST_HIT)
+    first, second = rallies.apart([a, b])
+    assert first.end == 13.5 and second.end == 16.0
+
+
 def test_net_stop_needs_the_ball_to_stay_at_the_net():
     fps = 25.0
     # straight at the net (metres as pixels), then lying there
@@ -158,3 +200,37 @@ def test_a_lone_serve_is_a_rally_unless_one_follows_soon():
     assert [r.hits for r in out] == [[fault], [lead_up, *rally]]
     assert out[0].end_by == "net"
     assert abs(out[0].end - (11.0 - rallies.NET_EARLY_S)) < 1e-9
+
+
+def test_a_rally_opens_after_a_server_stood_behind_the_line():
+    """Players stand for a serve from 9.0 s to 12.0 s (P1 behind the
+    service line, the receivers deep, P2 5 m from the net: the rules leave
+    the partner free); before that they walk about. Touches at 5 and
+    6 s are balls passed across between points; the serve at 11.5 s opens
+    the rally."""
+    n = 80
+    t = np.arange(n) * 0.25
+    XY = np.tile(
+        np.array([[3.0, 15.0], [7.0, 15.0], [3.0, 5.0], [7.0, 5.0]], np.float32),
+        (n, 1, 1),
+    )
+    serve = (t >= 9.0) & (t <= 12.0)
+    XY[serve] = [[3.0, 18.0], [7.0, 15.0], [3.0, 2.0], [7.0, 2.0]]
+    p = pose.Poses(
+        t, np.arange(n), np.zeros((n, 4, 17, 3)), np.zeros((n, 4, 4)), XY, 0.25
+    )
+    assert rallies.servers(p)[serve, 0].all() and not rallies.servers(p)[~serve].any()
+    passed, back, served, ret = (
+        cand(5.0),
+        cand(6.0, False),
+        cand(11.5),
+        cand(12.5, False),
+    )
+    r = rallies.Rally(5.0, 14.0, [passed, back, served, ret], rallies.BY_LAST_HIT)
+    (out,) = rallies.after_serve([r], p)
+    assert out.hits == [served, ret] and out.start == 11.5
+    alone = rallies.Rally(5.0, 7.0, [passed, back], rallies.BY_LAST_HIT)
+    assert rallies.after_serve([alone], p) == []
+    # within OPEN_LOOK_S of the start of the poses nothing could be seen
+    early = rallies.Rally(1.0, 3.0, [cand(1.0)], rallies.BY_LAST_HIT)
+    assert rallies.after_serve([early], p) == [early]

@@ -65,6 +65,14 @@ STEPS = (-1, 0, 1)
 KEY_CONF = 0.3
 BACK_S = 1.0  # how far back a ball that reappears is followed
 BACK_POINTS = 6  # seen points after it reappears, for the arc
+HOLE_S = 0.5  # a player's box missing this long is filled in (see fill_holes)
+EDGE_X = 0.02  # frame widths from a side edge: a box there runs out of the picture
+EDGE_HOLD_S = 10.0  # a player out of the picture at a side is held this long
+EDGE_W = 0.4  # width of the box put outside the edge, box heights
+# a hidden hit sends the ball away: not a bounce, a catch or a lob (see unseen)
+AWAY_H = 0.14  # frame heights the ball flies from the hit in the BACK_S after it
+EDGE_H = 0.075  # frame heights from the border where the ball leaves the picture
+CROWD = 2  # hidden hits closer than BACK_S to more others are a ball rattling about
 # how the ball leaves the hitter (serve_flight)
 FLIGHT_FROM_S = 0.3  # the reach is taken from this long after the hit ...
 FLIGHT_TO_S = 1.0  # ... to this, and the rise over all of it
@@ -109,6 +117,7 @@ FEATURES = [
     "unseen",  # 1 if inferred: the ball came back from a player it was not seen at
     "depth",  # the hitter's distance from the net, metres
     "formation",  # share of the last FORMATION_S the players stood as for a serve
+    "off_picture",  # 1 if the hitter is out of the picture at a side (fill_edges)
 ]
 
 
@@ -120,6 +129,7 @@ class Player:
     box: tuple[float, float, float, float]
     near: bool  # on the camera's half
     xy: tuple[float, float] = (0.0, 0.0)  # court metres
+    off: bool = False  # out of the picture at a side edge (see fill_edges)
 
 
 @dataclass
@@ -150,16 +160,85 @@ def load_positions(path: Path | str) -> dict[int, list[Player]]:
     return out
 
 
+def fill_holes(
+    positions: dict[int, list[Player]], frames: list[int], fps: float
+) -> dict[int, list[Player]]:
+    """The positions with each player's short absences filled in: a box
+    missing for up to HOLE_S between two of the player's boxes on the
+    same half (hidden behind another player, lost in a swing) is drawn
+    between them. A hit is often just there."""
+    hole = round(HOLE_S * fps)
+    out = {f: list(ps) for f, ps in positions.items()}
+    seen: dict[str, list[tuple[int, Player]]] = {}
+    for k, f in enumerate(frames):
+        for p in positions.get(f, []):
+            seen.setdefault(p.name, []).append((k, p))
+    for rows in seen.values():
+        for (k0, p0), (k1, p1) in itertools.pairwise(rows):
+            if not 1 < k1 - k0 <= hole + 1 or p0.near != p1.near:
+                continue
+            for k in range(k0 + 1, k1):
+                a = (k - k0) / (k1 - k0)
+                box = tuple(u + (v - u) * a for u, v in zip(p0.box, p1.box))
+                xy = tuple(u + (v - u) * a for u, v in zip(p0.xy, p1.xy))
+                out.setdefault(frames[k], []).append(Player(p0.name, box, p0.near, xy))
+    return out
+
+
+def fill_edges(
+    positions: dict[int, list[Player]],
+    frames: list[int],
+    fps: float,
+    width: int,
+) -> dict[int, list[Player]]:
+    """The positions with the near players who stepped out of the picture
+    at a side: a box at the left or right edge that vanishes and comes
+    back at the same edge within EDGE_HOLD_S. Meanwhile the player stands
+    just outside the picture, and a ball hit at that edge is theirs. Their
+    box is put outside the edge (`off`), EDGE_W box heights wide, as tall
+    as the taller of the boxes either side (one is often cut by the
+    border), its bottom between theirs."""
+    hold, edge = round(EDGE_HOLD_S * fps), EDGE_X * width
+    out = {f: list(ps) for f, ps in positions.items()}
+    seen: dict[str, list[tuple[int, Player]]] = {}
+    for k, f in enumerate(frames):
+        for p in positions.get(f, []):
+            seen.setdefault(p.name, []).append((k, p))
+
+    def side(p: Player) -> int:
+        return -1 if p.box[0] <= edge else 1 if p.box[2] >= width - edge else 0
+
+    for rows in seen.values():
+        for (k0, p0), (k1, p1) in itertools.pairwise(rows):
+            s0 = side(p0)
+            if not 1 < k1 - k0 <= hold + 1 or not s0 or s0 != side(p1):
+                continue
+            if not (p0.near and p1.near):
+                continue
+            h = max(p0.box[3] - p0.box[1], p1.box[3] - p1.box[1])
+            x1 = -EDGE_W * h if s0 < 0 else float(width)
+            for k in range(k0 + 1, k1):
+                a = (k - k0) / (k1 - k0)
+                bottom = p0.box[3] + (p1.box[3] - p0.box[3]) * a
+                xy = tuple(u + (v - u) * a for u, v in zip(p0.xy, p1.xy))
+                box = (x1, bottom - h, x1 + EDGE_W * h, bottom)
+                out.setdefault(frames[k], []).append(
+                    Player(p0.name, box, True, xy, off=True)
+                )
+    return out
+
+
 def at_ball(players: Iterable[Player], x: float, y: float) -> list[Player]:
     """Players whose box, widened by REACH box heights, holds the ball;
-    smallest box (furthest from the camera) first."""
+    those in the picture first, then the smallest box (furthest from the
+    camera) first."""
     out = []
     for p in players:
         x1, y1, x2, y2 = p.box
         m = REACH * (y2 - y1)
         if x1 - m <= x <= x2 + m and y1 - m <= y <= y2 + m:
             out.append(p)
-    return sorted(out, key=lambda p: p.box[3] - p.box[1])
+    return sorted(out, key=lambda p: (p.off, p.box[3] - p.box[1]))
 
 
 def hitter(players: Iterable[Player], x: float, y: float) -> Player | None:
@@ -238,30 +317,51 @@ def unseen(
     frames: list[int],
     positions: dict[int, list[Player]],
     fps: float,
+    frame_size: tuple[int, int],
 ) -> list[Event]:
     """Hits nobody saw: a ball that reappears after a gap is followed back
     along its arc (a quadratic through its first seen points) into the
     gap; where that arc passes closest to a player, relative to the
-    player's size, within REACH, the player probably hit it."""
+    player's size, within REACH, the player probably hit it. The gap is
+    one a track starts after (START) or one the track bridges but whose
+    arcs do not join (GAP): a hit hidden behind another player.
+
+    The arcs also break where the ball is out of sight for other reasons,
+    so a hidden hit must send the ball away: AWAY_H of the frame height in
+    the BACK_S after it, not a ball bounced on the floor before a serve,
+    caught, or knocking about a corner. A ball that leaves the picture at
+    an edge and comes back at one (a lob over the top, a bounce off the
+    glass behind the camera) was hit by nobody there, and a run of hidden
+    hits close together (CROWD) is a ball rattling about the glass."""
     out = []
     back = round(BACK_S * fps)
+    edge = EDGE_H * frame_size[1]
     for e in evs:
-        if e.kind != START:
+        if e.kind == START:
+            k1 = e.k
+        elif e.kind == GAP:  # its k is inside the gap: the ball comes back after it
+            k1 = next(
+                (j for j in range(e.k + 1, len(track)) if track[j] and track[j].seen),
+                None,
+            )
+            if k1 is None:
+                continue
+        else:
             continue
         ks = [
             j
-            for j in range(e.k, min(len(track), e.k + back))
+            for j in range(k1, min(len(track), k1 + back))
             if track[j] is not None and track[j].seen
         ][:BACK_POINTS]
         if len(ks) < 4:
             continue
-        t = np.asarray(ks, float) - e.k
+        t = np.asarray(ks, float) - k1
         c = np.polyfit(t, np.array([(track[j].x, track[j].y) for j in ks]), 2)
         best = None
-        for j in range(e.k - 1, max(-1, e.k - back), -1):
+        for j in range(k1 - 1, max(-1, k1 - back), -1):
             if track[j] is not None and track[j].seen:
                 break  # back at the ball we saw: not a hidden hit
-            x, y = (np.polyval(c[:, i], j - e.k) for i in range(2))
+            x, y = (np.polyval(c[:, i], j - k1) for i in range(2))
             for pl in positions.get(frames[j], []):
                 x1, y1, x2, y2 = pl.box
                 h = y2 - y1
@@ -273,9 +373,29 @@ def unseen(
         if best is None:
             continue
         _, j, x, y = best
-        v = 2 * c[0] * (j - e.k) + c[1]
+        after = [
+            track[q]
+            for q in range(k1, min(len(track), k1 + back))
+            if track[q] is not None and track[q].seen
+        ]
+        if max(math.hypot(b.x - x, b.y - y) for b in after) < AWAY_H * frame_size[1]:
+            continue  # the ball stays at the player
+        k0 = next(
+            (q for q in range(k1 - 1, -1, -1) if track[q] and track[q].seen), None
+        )
+        if k0 is not None and all(
+            _from_edge(track[q], frame_size) < edge for q in (k0, k1)
+        ):
+            continue  # out of the picture and back
+        v = 2 * c[0] * (j - k1) + c[1]
         out.append(Event(j, x, y, None, (float(v[0]), float(v[1])), UNSEEN))
-    return out
+    return [e for e in out if sum(abs(o.k - e.k) <= back for o in out) <= CROWD]
+
+
+def _from_edge(b: BallPoint, frame_size: tuple[int, int]) -> float:
+    """Pixels from the ball to the nearest border of the picture."""
+    w, h = frame_size
+    return min(b.x, b.y, w - b.x, h - b.y)
 
 
 def _formation(positions, frames, k, name, fps) -> float:
@@ -292,13 +412,22 @@ def candidates(
     times: list[float],
     positions: dict[int, list[Player]],
     fps: float,
+    frame_size: tuple[int, int],
 ) -> list[HitCandidate]:
     """Events with their hitter and features (pose features left unknown;
-    see add_pose)."""
-    evs = sorted([*evs, *unseen(evs, track, frames, positions, fps)], key=lambda e: e.k)
+    see add_pose); `frame_size` is the picture's (width, height). Near
+    players who stepped out of the picture at a side are put just outside
+    it (fill_edges). Hidden hits are looked for with the players' short
+    absences filled in too (fill_holes): the hitter is often the one hidden."""
+    edged = fill_edges(positions, frames, fps, frame_size[0])
+    filled = fill_holes(edged, frames, fps)
+    evs = sorted(
+        [*evs, *unseen(evs, track, frames, filled, fps, frame_size)], key=lambda e: e.k
+    )
     out = []
     for e in evs:
-        opts = at_ball(positions.get(frames[e.k], []), e.x, e.y)
+        at = filled if e.kind == UNSEEN else edged
+        opts = at_ball(at.get(frames[e.k], []), e.x, e.y)
         out.append(
             HitCandidate(
                 e, frames[e.k], times[e.k], opts[0] if opts else None, options=opts
@@ -325,7 +454,8 @@ def _box_features(
     e, hb = c.event, c.hitter
     if hb is None:
         return {"rel_y": 0.5, "rel_x": 0.0, "log_box": math.log(200.0),
-                "approach": 0.0, "recede": 0.0, "depth": 0.0}  # fmt: skip
+                "approach": 0.0, "recede": 0.0, "depth": 0.0,
+                "off_picture": 0.0}  # fmt: skip
     x1, y1, x2, _ = hb.box
     h, _ = _hitter_scale(c)
     return {
@@ -335,6 +465,7 @@ def _box_features(
         "approach": _rate(track, e.k, -1, hb.box, fps),
         "recede": _rate(track, e.k, 1, hb.box, fps),
         "depth": abs(hb.xy[1] - NET_Y),
+        "off_picture": float(hb.off),
     }
 
 
@@ -807,7 +938,7 @@ def build(
     from `sound` if given. Also seconds spent per part."""
     import time
 
-    from padelcam import audio, config
+    from padelcam import audio, catches, config
     from padelcam.ball.detect import read_candidates
     from padelcam.ball.events import events, net_stops
     from padelcam.ball.reject import rejector
@@ -822,12 +953,24 @@ def build(
         [r[2] for r in rows], fps, rejector(fps, Path(court), Path(tracks), frames)
     )
     pos = load_positions(positions)
-    cands = candidates(events(track, fps), track, frames, times, pos, fps)
+    evs = events(track, fps)
+    cands = candidates(evs, track, frames, times, pos, fps, ball_header["frame_size"])
     t1 = time.perf_counter()
     add_pose(cands, video, pose_weights, track, frames, pos, fps)
+    caught = catches.find(
+        evs,
+        track,
+        frames,
+        times,
+        pos,
+        fps,
+        ball_header["frame_size"],
+        video,
+        pose_weights,
+    )
     t2 = time.perf_counter()
-    # for `padelcam rallies`: how the ball leaves each hitter, and where
-    # it stops at the net
+    # for `padelcam rallies`: how the ball leaves each hitter, where it
+    # stops at the net and where it is caught
     for c in cands:
         if c.hitter is not None:
             reach, rise = serve_flight(c, track, times)
@@ -841,6 +984,7 @@ def build(
         "fps": fps,
         "audio": None,
         "net_stops": [round(x, 3) for x in stops],
+        "catches": [round(x, 3) for x in caught],
     }
     if sound is not None and times:
         lag = audio.tag(cands, sound, times[0], times[-1])

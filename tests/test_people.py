@@ -101,3 +101,37 @@ def test_track_with_a_plate_stores_descriptors(clip, tmp_path):
     d = back[0][2][0].desc
     assert d is not None and d.shape == (appearance.DIM,)
     assert d[appearance.PART_DIM - 4] > 0.9  # black shirt: darkest grey bin
+
+
+class MovingDetector(FakeDetector):
+    """One box moving 10 px right on every call; counts its calls."""
+
+    def __init__(self):
+        super().__init__([])
+        self.calls = 0
+
+    def detect(self, frame):
+        self.boxes = [(100 + 10 * self.calls, 200, 160 + 10 * self.calls, 400)]
+        self.calls += 1
+        return super().detect(frame)
+
+
+def test_people_every_detects_every_nth_frame_and_draws_the_rest(clip):
+    settings = config.Settings(processing_fps=10, people_every=3)
+    det = MovingDetector()
+    got = list(people.track(clip, settings, det, PassTracker()))
+    assert det.calls == 4  # frames 0, 3, 6, 9 of 10
+    assert [fr.index for fr, _, _ in got] == list(range(10))
+    x1 = [tr[0].xyxy[0] for _, tr, _ in got]
+    assert x1 == [100, 103, 107, 110, 113, 117, 120, 123, 127, 130]
+
+
+def test_interpolate_keeps_tracks_seen_on_both_sides():
+    a = [Track(1, "person", 0.4, (0, 0, 10, 10)), Track(2, "person", 0.9, (5, 5, 6, 6))]
+    b = [
+        Track(1, "person", 0.8, (10, 20, 30, 40)),
+        Track(3, "person", 0.9, (1, 1, 2, 2)),
+    ]
+    (t,) = people.interpolate(a, b, 0.5)
+    assert (t.id, t.xyxy) == (1, (5, 10, 20, 25))
+    assert t.conf == pytest.approx(0.6)

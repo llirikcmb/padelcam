@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from padelcam import hits
 from padelcam.ball.events import Event
@@ -27,6 +28,31 @@ def test_the_smallest_box_at_the_ball_comes_first():
     away = player("P4", (100, 280, 140, 360), False)
     assert hits.at_ball([near, far, away], 600, 330) == [far, near]
     assert hits.hitter([near, far, away], 2000, 330) is None
+
+
+def test_a_player_out_at_the_side_is_held_outside_the_picture():
+    w, fps = 1920, 10.0
+    frames = list(range(20))
+    out_left = player("P1", (0, 500, 150, 900), True)  # cut by the left edge
+    back = player("P1", (5, 520, 210, 940), True)
+    inside = player("P2", (900, 500, 1100, 900), True)
+    far = player("P3", (0, 200, 40, 300), False)  # far players are not held
+    pos = {0: [out_left, inside, far], 15: [back, inside, far]}
+    got = hits.fill_edges(pos, frames, fps, w)
+    held = [p for p in got[5] if p.name == "P1"]
+    assert len(held) == 1 and held[0].off
+    x1, y1, x2, y2 = held[0].box
+    assert (x1, x2, y2 - y1) == pytest.approx((-0.4 * 420, 0, 420))  # the taller box
+    assert y2 == pytest.approx(900 + 40 * 5 / 15)
+    assert all(p.name != "P3" for p in got[5])
+    assert [p.name for p in hits.at_ball(got[5], 100, 600)] == [
+        "P1"
+    ]  # a ball at the edge
+    # gone at one edge and back at the other, or for too long: not held
+    across = {0: [out_left], 15: [player("P1", (1800, 500, 1920, 900), True)]}
+    assert set(hits.fill_edges(across, frames, fps, w)) == {0, 15}
+    late = {0: [out_left], 150: [back]}
+    assert set(hits.fill_edges(late, list(range(151)), fps, w)) == {0, 150}
 
 
 def test_serving_formation():
@@ -85,7 +111,13 @@ def test_features_without_a_velocity_before():
     e = Event(5, 100.0, 100.0, None, (3.0, -4.0), "start")
     p = player("P1", (80, 60, 120, 140), True)
     (c,) = hits.candidates(
-        [e], track, list(range(10)), [k / 25 for k in range(10)], {5: [p]}, 25.0
+        [e],
+        track,
+        list(range(10)),
+        [k / 25 for k in range(10)],
+        {5: [p]},
+        25.0,
+        (1920, 1080),
     )
     f = c.features
     assert f["no_in"] == 1 and f["no_out"] == 0

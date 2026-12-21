@@ -199,3 +199,16 @@ def load(path, device: str | torch.device = "cpu") -> WASB:
     net = WASB()
     net.load_state_dict(ck.get("model_state_dict", ck))
     return net.to(device).eval()
+
+
+def for_inference(net: WASB, half: bool) -> nn.Module:
+    """The same network, faster to run: every batch norm folded into the
+    convolution before it, and the activations laid out channels last (what
+    the GPU's tensor cores read fastest); half precision if `half`. Feed it
+    channels-last input. The heatmaps differ from `net`'s by rounding only."""
+    from torch.fx.experimental.optimization import fuse
+
+    fast = fuse(net.float().eval())
+    if half:
+        fast = fast.half()
+    return fast.to(memory_format=torch.channels_last)

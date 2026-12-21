@@ -58,6 +58,7 @@ how much time changed label, and the distances that decided it.
 from __future__ import annotations
 
 import bisect
+import heapq
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import IntEnum
@@ -460,9 +461,19 @@ class LabelCosts:
         self.fps = fps
         self.cuts = cuts
         self._pairs: dict[tuple[int, int], tuple[int, int]] = {}  # _violations
+        # the beam asks the same few hundred thousand questions millions of
+        # times: answers kept (the models do not change during a labelling)
+        self._looks: dict[tuple[int, str], float] = {}
+        self._jumps: dict[tuple[int | None, int], float] = {}
 
     def look(self, s: Segment, lab: str) -> float:
         """Segment `s` labelled `lab` (or DROP)."""
+        key = (s.id, lab)
+        if key not in self._looks:
+            self._looks[key] = self._look(s, lab)
+        return self._looks[key]
+
+    def _look(self, s: Segment, lab: str) -> float:
         if lab == DROP:
             return DROP_COST + DROP_PER_S * (s.t1 - s.t0)
         c = ROSTER_PRIOR if lab != s.roster_label else 0.0
@@ -489,6 +500,12 @@ class LabelCosts:
 
     def jump(self, prev: int | None, s: Segment) -> float:
         """A label last on segment `prev` (None: forgotten) starting segment `s`."""
+        key = (prev, s.id)
+        if key not in self._jumps:
+            self._jumps[key] = self._jump(prev, s)
+        return self._jumps[key]
+
+    def _jump(self, prev: int | None, s: Segment) -> float:
         if prev is None or not s.xy:
             return 0.0
         p = self.by_id[prev]
@@ -586,9 +603,12 @@ def label_segments(
         new: dict[State, tuple[float, tuple | None]] = {}
         if step == Step.SEGMENT_STARTS:
             sid, s = ref, by_id[ref]
+            forgot: dict[tuple, tuple] = {}  # many states share a last_on
             for state, (cost, back) in states.items():
                 taken = {lab for _, lab in state.on}
-                last_on = forget(state.last_on, t)
+                if state.last_on not in forgot:
+                    forgot[state.last_on] = forget(state.last_on, t)
+                last_on = forgot[state.last_on]
                 for lab in (*LABELS, DROP):
                     if lab != DROP and lab in taken:
                         continue
@@ -619,7 +639,7 @@ def label_segments(
                 c, memory = costs.serve(roles, state.on, state.serves, recent)
                 offer(new, state._replace(serves=memory), cost + c, back)
         if len(new) > BEAM:
-            new = dict(sorted(new.items(), key=lambda kv: kv[1][0])[:BEAM])
+            new = dict(heapq.nsmallest(BEAM, new.items(), key=lambda kv: kv[1][0]))
         states = new
     _, back = min(states.values(), key=lambda v: v[0])
     while back is not None:

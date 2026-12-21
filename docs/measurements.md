@@ -217,7 +217,7 @@ costs at most one rule's price.
 Left over: in B a spectator box taken as a player at 12:17 (court filter,
 not identity). The ball will tighten serve times and find the missed ones.
 
-## Ball (2026-12-17)
+## Ball (2026-12-17, tracker and speed 2026-12-21)
 
 Hand labels on frames through 5 minutes of each test window (every
 frame on D), measured within 10 px. "Found" is the share of labelled visible
@@ -231,15 +231,18 @@ carried in a hand are dropped first (`padelcam ball-eval --court
 | WASB tennis, as published | 61.7 % found, 19.3 % false | 49.9 / 1.2 | |
 | fine-tuned on A 20:00-25:00 | 82.3 / 4.5 | 66.8 / 3.4 | |
 | fine-tuned on A and C2 (C's venue, the next court) | 85.0 / 4.0 | 84.1 / 4.3 | 88.8 / 24.5 |
-| the same, reflection filter (default) | **85.0 / 3.7** | **84.1 / 4.3** | **89.3 / 20.4** |
+| the same, reflection filter | 85.0 / 3.7 | 84.1 / 4.3 | 89.3 / 20.4 |
+| the same, no jumps, fits below the floor | 86.6 / 4.3 | 84.1 / 4.3 | 89.5 / 19.4 |
+| the same, no teleports to faint tracklets | 86.6 / 4.1 | 83.9 / 3.8 | 88.3 / 16.4 |
+| the same, network compiled, players at 15 fps (default, see Speed) | **86.4 / 3.9** | **83.9 / 4.3** | **87.9 / 16.4** |
 
 The brief asks for 80 % found and under 5 % false on A and C: met. D is
 the fresh match (a third venue, nothing trained on it). It finds the
-ball as well, but 20 % of what it reports is not our ball:
+ball as well, but 16 % of what it reports is not our ball:
 
 - D films through glass. The detector sees, in that glass, the court
   behind the camera, and through the far glass the match on the next
-  court. Of the 98 false reports, 72 are that match's ball, small and
+  court. Of the 98 false reports before the filters below, 72 were that match's ball, small and
   white above the far baseline, mostly while our ball is out of play.
 - The reflection filter came from D 10:00-15:00 (not the test window):
   a blob where our ball would be at least 5 px wide but which stands out
@@ -248,6 +251,35 @@ ball as well, but 20 % of what it reports is not our ball:
   150 or more). On D the ghosts on our floor went from 28 to 2 and on the
   right glass from 12 to 3; on A and C it dropped nothing that was
   right.
+- Tracker (2026-12-21), from the review of hits found 0.3 to 0.6 s off
+  (C2 34:00): while our ball was hidden behind a player the track went
+  over to the next court's ball through the side glass, 860 px away in
+  one frame. Within a tracklet the ball moves at most 268 px a frame
+  (25 fps); going straight from one tracklet to another faster than
+  300 px a frame is now not allowed. And the other-court test threw
+  out 11 tracklets of our ball in the three labelled windows: in 7 the
+  fitted flight was below the floor (the window held a hit or a
+  bounce, no flight). A fit below the floor now counts as outside only
+  if no path inside our court fits the points within 2 px. A got 4 of
+  them back. Left: a lob straight up from the far half (D 21:07) fits
+  2.6 m behind the far wall, like D's next-court balls through the far
+  glass, and is still dropped.
+- Teleports (2026-12-21), from the review of D's extra rallies: when
+  our ball went into a hand or behind a racket, the track went over to
+  a faint tracklet behind the far glass (a shoe or the ball of the next
+  court) a few frames later, and the hits saw our ball fly off: a hit
+  at a pre-serve bounce (D 20:55), a hidden hit (21:00.76) and, to keep
+  the pairs taking turns, a hit at the top of a lob (21:00.00). Such a
+  tracklet starts with a jump and then all but stands (61 then 3 px a
+  frame). The track no longer goes to a tracklet lighter than 1 (a few
+  faint peaks) that the ball, last seen up to 1 s before on another,
+  would have reached faster than twice its own median speed plus 10 px
+  a frame; it is dropped and the choice made again. Without the
+  lightness test the rule cut our ball too (A 52 % found): a tracklet's
+  last point is often not the ball, so big jumps happen between two
+  true tracklets as well. Labelled points of the dropped tracklets:
+  almost none are our ball. The catch at D 21:00.64 now ends the track,
+  and so the rally.
 - Fine-tuning on one venue does not carry to another: A-only weights
   found 67 % on C. One more labelled window from C's venue (C2, a
   different match on the next court) brought C to 84 %.
@@ -258,15 +290,15 @@ out; each frame is seen in three windows and its heatmaps averaged.
 Fine-tuning (`padelcam ball-train configs/ball_train.json`) runs on
 288 x 288 crops with a masked focal loss and fits the 4 GB GPU.
 
-## Hits (2026-12-17)
+## Hits (2026-12-17, five windows 2026-12-19, players out at the side, tracker and speed 2026-12-21)
 
-A hit is a racket touch of the ball in play; labelled by hand in four
-5-minute windows (A 20:00 and 25:00, C 20:00, D 20:00) with
-`tools/hit_labeler.py`. Right when within 0.3 s of a labelled hit.
+A hit is a racket touch of the ball in play; labelled by hand in six
+5-minute windows (A 20:00, 25:00 and 40:00, C 20:00, C2 30:00, D 20:00)
+with `tools/hit_labeler.py`. Right when within 0.3 s of a labelled hit.
 
 The candidates are the corners of the ball's path, events in its gaps,
-where a track starts or ends, and hits inferred where a reappearing
-ball is followed back to a player. Each gets a hitter (the smallest
+where a track starts or ends, and hidden hits: a ball that reappears
+after a gap is followed back along its arc to a player. Each gets a hitter (the smallest
 player box at the ball; the pose decides when players of both halves
 are at it) and features: ball motion, wrist and arm swing over three
 frames, the serve formation, and the click of the ball when the
@@ -275,10 +307,10 @@ picks the hits (pairs take turns, a new rally costs more).
 
 | | picture only, recall / precision | picture and sound |
 |---|---|---|
-| A and C, each window left out of training in turn | 83.7 / 77.2 % | 85.7 / 84.6 % |
-| D, frozen models, run once | 81.8 / 59.4 % | 89.6 / 63.9 % |
-| A and C, only hits inside found rallies | 82.9 / 85.6 % | 84.1 / 92.1 % |
-| D, only hits inside found rallies | 81.8 / 75.0 % | 89.6 / 81.2 % |
+| A, C and C2, each window left out of training in turn | 86.3 / 77.4 % | 89.8 / 80.3 % |
+| D, frozen models | 87.0 / 61.5 % | 90.9 / 67.3 % |
+| A, C and C2, only hits inside found rallies | 85.0 / 88.0 % | 88.4 / 87.8 % |
+| D, only hits inside found rallies | 87.0 / 72.0 % | 90.9 / 77.8 % |
 
 Most of D's false hits are between points: players knocking balls to
 each other with the racket, and the ball of the match behind the far
@@ -287,10 +319,89 @@ stage pays for itself. Sound helps (the click of the ball), but many
 club cameras record none: it is used when the recording has it, and
 every number is given without it too.
 
+Hidden hits (2026-12-19). A player hidden behind another (P3 behind P2
+at A 25:45.8) or losing their box in the swing hit balls the tracker
+bridged over: only a track's start was followed back. Now a gap whose
+arcs do not join is too, with a player's box lost for up to 0.5 s
+filled in. That found more true hidden hits and many false ones; going
+over the 20 false ones that reached a rally, they were a ball bounced
+on the floor before a serve or caught, a ball rattling about a corner
+or at the net after the point, a lob out of the top of the picture and
+a bounce off the glass behind the camera. A hidden hit now has to send
+the ball 0.14 frame heights away within 1 s, must not both leave and
+re-enter the picture at an edge, and must not come with two more within
+1 s. Averaged over five tree seeds, against no follow-back from gaps:
+with sound about the same (recall +0.4, precision -0.6 on A, C and C2;
+D recall -1.3); picture only recall +0.9 on A, C and C2 and +2.6 on D,
+D precision -2.6; three more rally starts right of 112, and fewer
+rallies missed (picture 5.4 to 3.8, sound 3.2 to 2.8). Two serves of a
+near server whose ball leaves at the bottom of the picture (A 27:01, D
+20:02), missed before, are now found. Left: a ball
+bounced off the glass behind the camera that comes back at the player,
+not at the edge. A ball caught or picked up after the point is now a
+sign of the point's end (see Rallies).
+
+Players out at the side (2026-12-21). Of 13 labelled hits with no
+player box at the ball, 11 were a near player who had stepped out of
+the picture at the left or right edge: the box vanishes at an edge and
+comes back at the same edge. Such a player is now held just outside the
+picture until they come back (up to 10 s), a box as tall as theirs and
+0.4 of it wide, and a ball at that edge is theirs; a feature tells the
+trees the box is a stand-in. 6 of the 13 get a hitter. Averaged over
+six tree runs (five seeds and the default): hits inside rallies, picture
+only, recall 85.4 to 87.1 % at the same precision; with sound 86.9 to
+87.3 %; D with sound recall 90.5 to 89.6 %. Rally starts on C one fewer
+on average, from a changed first hit after retraining, not from a
+player out of the picture; C 23:30 is now started by the hit of a
+player out of the picture. One run of the default trees moves more
+than the average (D picture only 90.9 to 88.3 %).
+
+Tracker (2026-12-21, see Ball): no jumps to another tracklet faster
+than a ball, flights below the floor kept. Averaged over six tree runs:
+with sound, hits inside rallies 87.3 to 88.7 % found at about the same
+precision; picture only 87.1 to 86.1 %, and D picture only precision
+inside rallies 67.0 to 64.9 %; rally starts and ends within 1. The
+ball is right more often, the hits barely move.
+
+Teleports (2026-12-21, see Ball): averaged over six tree runs, picture
+only, all hits 87.0 / 75.0 to 87.4 / 75.5 %, inside rallies 86.1 / 84.4
+to 86.6 / 85.3 %; D precision 53.5 to 62.2 % (inside rallies 64.9 to
+72.5 %), D rally starts right 15.2 to 17.0 of 18. With sound about the
+same (all hits 89.5 / 80.6 to 89.3 / 80.3 %, inside rallies 88.7 /
+87.1 to 88.4 / 87.2 %), D precision 63.4 to 66.2 %. One fewer rally
+found on A, picture only (60.8 to 59.5 of 58; missed 2.3 to 2.8). The
+table above is one run of the default trees with this and the serve
+rule (see Rallies); in that run sound is a little below the earlier one
+(89.6 / 81.0 %), within what the tree seeds move.
+
+Speed (2026-12-21, see Speed): players detected at 15 frames a second
+instead of 30 (the boxes between drawn in a straight line), the ball
+network compiled, pose crops in half precision; models retrained.
+Averaged over six tree runs, against the same runs before: picture
+only, all hits 87.4 / 75.5 to 86.7 / 76.9 %, inside rallies 86.6 / 85.6
+to 85.5 / 87.6 %; D 89.8 / 62.2 to 87.7 / 61.7 % (inside rallies 89.8 /
+72.5 to 86.8 / 71.9 %). With sound 89.3 / 80.3 to 89.6 / 80.3 %, inside
+rallies 88.2 / 87.2 to 88.0 / 87.3 %; D 89.6 / 66.2 to 90.9 / 68.5 %.
+Rally counts, starts and ends move by less than one per window on
+average. The table above is one run of the default trees.
+
+Timing (2026-12-21). Of 448 hits found and labelled, the median offset
+is 0.00 s and 90 % are within 0.07 s. 6 found hits are 0.3 to 0.6 s off
+a labelled hit that is missed; looked at by eye: two are one long touch
+of the racket (the label and the found hit both on it, A 23:12, 24:56),
+two are a ball sent straight away from the camera over the players'
+boxes and a touch that barely bends the path (C2 32:24, 32:26); the
+other two are the ball tracker, not the hits (C2 34:00, now found; D
+21:07, see Ball).
+
+The two windows added on 2026-12-19 (A 40:00, C2 30:00) moved the
+measurement as much as any change: the earlier figures, on A and C
+alone, were 83.7 / 77.2 % and 85.7 / 84.6 %; C2 is the hardest window.
+
 Tried and dropped: counting moving balls, player speed, stacking a
 second model, ball continuity between chained hits.
 
-## Rallies (2026-12-18)
+## Rallies (2026-12-18, five windows 2026-12-19, catches 2026-12-20, serve and speed 2026-12-21)
 
 Rallies labelled in the same windows as the hits (the first hit and
 where the ball goes dead). A found rally is matched to the labelled
@@ -301,7 +412,9 @@ How a rally is found: the pose of all four players four times a second
 crouch, raise the racket, follow the ball; between points they walk,
 straighten up, turn away). A stretch in play, with the hits in it and
 up to 2 s before it, is a rally; it ends where the ball stops at the
-net, else 1.1 s after the last hit. An edit cut ends a rally. A fault
+net or is caught, else 1.1 s after the last hit. An edit cut ends a
+rally. A rally opens with a serve: its hits before the first one with a
+server seen in the 2 s before it are dropped (see below). A fault
 serve leaves no stretch in play: a lone hit from the serve formation is
 a one-serve rally when the ball leaves like a serve (far server: soon
 several heights of the player away; near server: up above the elbows on
@@ -309,17 +422,24 @@ the unbroken path from the hit).
 
 | | rallies found / labelled | start within 2.5 s | end within 2.5 s |
 |---|---|---|---|
-| A (10 min), picture only | 38 / 37 | 33 / 33 | 28 / 33 |
-| A (10 min), picture and sound | 37 / 37 | 32 / 34 | 30 / 34 |
-| C (5 min), picture only | 20 / 22 | 17 / 18 | 18 / 18 |
+| A (15 min), picture only | 59 / 58 | 53 / 54 | 46 / 54 |
+| A (15 min), picture and sound | 59 / 58 | 55 / 55 | 48 / 55 |
+| C (5 min), picture only | 20 / 22 | 18 / 18 | 18 / 18 |
 | C (5 min), picture and sound | 21 / 22 | 18 / 19 | 18 / 19 |
-| D (5 min), picture only | 18 / 18 | 14 / 17 | 15 / 17 |
-| D (5 min), picture and sound | 18 / 18 | 15 / 17 | 16 / 17 |
+| C2 (5 min), picture only | 23 / 22 | 20 / 21 | 17 / 21 |
+| C2 (5 min), picture and sound | 23 / 22 | 21 / 21 | 17 / 21 |
+| D (5 min), picture only | 19 / 18 | 17 / 17 | 15 / 17 |
+| D (5 min), picture and sound | 20 / 18 | 18 / 18 | 17 / 18 |
 
-A and C: each window left out of training in turn; D: frozen models.
-Median errors are 0.03 to 0.08 s at the start and 0.2 to 0.7 s at the
-end. No found rally overlaps two labelled ones or the next found one
-(the shortest labelled pause is 2.8 s). 1 s was the first tolerance;
+A, C and C2: each window left out of training in turn; D: frozen
+models. Per window the count is off by 2 at most (picture only, then
+with sound: A 20:00 +2 and +1, A 25:00 0 and +1, A 40:00 -1 and -1, C -2
+and -1, C2 +1 and +1, D +1 and +2); the extra ones are balls knocked about
+between points. Median errors are 0.03 to 0.04 s at the start and 0.6 to 0.9 s at the
+end. No found rally
+overlaps the next (a rally ends by the next one's start); one overlaps
+two labelled ones: C2 33:04, a fault serve out and the second serve
+1.7 s later, the shortest labelled pause. 1 s was the first tolerance;
 an end is fuzzy (a ball into the net may still roll, a ball out is
 called a moment later), and what the report needs is rallies that do
 not run into each other.
@@ -346,29 +466,111 @@ What was tried, in order:
   reflection high up, so only the unbroken path counts. C got one
   rally back, D one; none false.
 
-Left over: a near server whose ball and racket leave the frame at the
-bottom (A 27:01, D 20:02), and rallies whose serve has no candidate or
-no hitter (C 22:43, 24:14).
+- A fault into the net and the next serve in one stretch in play: the
+  rally ended at the net and the rest of the stretch was dropped (A
+  27:01 to 27:19, a whole rally). A serve after the net stop now starts
+  the next rally; other touches until it are still dropped.
 
-## Speed (A 25:00-30:00, 2026-12-18)
+- Catches (2026-12-20): after a point a player catches the ball or
+  picks it up. A track that ends at a player's hands (0.15 to 0.75 of
+  the box down), was followed for 0.3 s before and does not fly off
+  again within 1.5 s is a candidate; the player's pose at that frame
+  must have a wrist within 0.2 box heights of the ball. Of 7 such ends
+  inside labelled rallies, looked at by eye, 3 were catches; the other
+  4 were a ball bouncing low at the feet, a ball flying past the elbow,
+  a yellow shoe and a swung racket taken for the ball; the run and the
+  wrist keep the 3 and drop the 4. 41 catches in the six windows. A
+  catch ends a rally like a net stop; touches until the next serve are
+  dropped, and one touch (not a serve) then a catch is a ball passed
+  between points, no rally. Effect, against no catches: two false
+  rallies fewer on A (both models), hits inside rallies more precise
+  (picture 84.4 to 84.9 %, sound 87.6 to 88.1 %), one more start right
+  on A (picture), ends closer at A 23:19, C 22:51, 23:06 and 24:59 (2.1
+  to 0.5 s). One end on A (picture) goes from 1.9 to 3.3 s late: the
+  ball was caught 2.6 s after the last hit, before the next serve. The
+  end of a point is fuzzy (a second bounce, a ball out called a moment
+  later, the ball caught); an end at the catch, before the next serve,
+  is a good end for the report even when it is outside 2.5 s of the
+  label. Ends within 2.5 s do not move otherwise: most wrong ends come
+  from a missed last hit, which a catch does not fix.
+
+- Serve first (2026-12-21), from D's extra rallies: balls knocked
+  across between points (D 22:22: one player turned away, the "server"
+  4.9 m from the net, in the middle of the service box) were taken as a
+  rally where the pose model said in play. The rules put the server
+  behind their service line (6.95 m from the net); the receivers stand
+  deep by custom. A rally's hits before the first one with someone
+  6.3 m or more from the net and every receiver in view 5.5 m or more,
+  in the 2 s before it, are now dropped, and a rally with none goes
+  (in the first 2 s of the poses and after an edit cut any hit may open
+  one). That stance was there before 117 of the 120 labelled rallies;
+  the three without were the window's first seconds, an edit cut with
+  two players out of the picture (C 23:30) and the end of D's window.
+  The partner's place is not asked: the rules leave it free (the serve
+  stance of padelcam.serves, for identity, does ask it, and missed D
+  24:55, partner 5.0 m from the net). Asking that the server hit first,
+  or that the stance break soon after the first hit, cost real rallies:
+  hits are sometimes put on the wrong player, and the stance holds well
+  into many rallies (A: 3 to 11 s after the serve). Averaged over six
+  tree runs, on A, C and C2: picture only, rallies found A 59.5 to 58.7
+  of 58 and C2 23.5 to 22.8 of 22, hits inside rallies 85.3 to 85.6 %
+  precise at the same recall; with sound the same rallies, recall
+  inside rallies 88.4 to 88.2 % (C 23:30 starts 1.1 s later). D: 22:22
+  gone.
+
+Left over: rallies whose serve has no candidate or no hitter (C 22:43,
+24:14), a fault out followed at once by the second serve (C2 33:04),
+and a ball passed to the server with the racket when everyone already
+stands for the serve (D 22:51: the receiver's touch, only who hit tells
+it from a serve).
+
+## Speed (A 25:00-30:00, 2026-12-18, faster 2026-12-21)
 
 Every stage on 5 minutes of A (1080p at 60 fps, processed at 30 fps),
-RTX 3050 laptop GPU (4 GB), 16 CPU threads:
+RTX 3050 laptop GPU (4 GB), 16 CPU threads, without the debug video
+and the report:
 
-| stage | seconds |
-|---|---|
-| `track` (players, YOLO11s at 960, appearance) | 148 |
-| `ball` (WASB, every processed frame) | 296 |
-| `cuts` | 55 |
-| `players` | 54 |
-| `hit-candidates` (path, pose crops, sound, flight, net stops) | 67 |
-| `poses` (all four players, four times a second) | 52 |
-| `rallies` | 1 |
-| total | 673 |
+| stage | 2026-12-18, seconds | now, seconds |
+|---|---|---|
+| `track` (players, YOLO11s at 960, appearance) | 148 | |
+| `ball` (WASB, every processed frame) | 296 | |
+| `cuts` | 55 | |
+| `scan`: the three above in one pass | | 183 |
+| `players` | 54 | 26 |
+| `hit-candidates` (path, pose crops, sound, flight, net stops) | 67 | |
+| `poses` (all four players, four times a second) | 52 | |
+| the two above side by side | | 74 |
+| `rallies` | 1 | 1 |
+| total | 673 | 284 |
 
-2.2 times slower than real time; the brief asks for real time. GPU
-memory peaked at 363 MB. Decoding the video is not the cost (5 minutes
-of 1080p60 read in 22 s); the ball network is, at 23 ms a frame, and
-batching windows does not change that (the GPU is busy, not waiting).
-`rallies` used to rebuild the ball track (20 to 28 s); the net stops and
-the ball's flight after each hit are now stored by `hit-candidates`.
+0.95 times real time; the brief asks for real time at most. GPU memory
+peaked at 620 MB (`hit-candidates` and `poses` together). `make demo`,
+with the debug video, the report and its two videos, takes 474 s.
+What made the difference, measured one step at a time:
+
+| step | effect | output |
+|---|---|---|
+| WASB with its batch norms folded into the convolutions, channels-last, `torch.compile` | `ball` 287 to 125 s (21.6 to 9.0 ms a window) | heatmaps differ by rounding (peak scores by 0.003 at most); 7 of 6278 candidates on A 25:00 cross the threshold |
+| `scan`: one decode, the three stages in threads of their own | 329 to 175 s | the same files, byte for byte |
+| identity labelling remembers the costs it has worked out | `players` 57 to 25 s | the same |
+| the flight fits (balls of other courts) with an exact Jacobian | the ball track 25 to 7 s a window | the same track on every frame of all six windows |
+| people detected on every second frame (15 a second), boxes between drawn in a straight line | `track` alone 130 to 73 s | see below |
+| pose crops in half precision | pose crops 80 to 66 s | key points 0.1 px apart (median; 95 % within 0.5 px) |
+| `hit-candidates` and `poses` side by side (`make stages`) | 101 to 74 s | the same |
+
+People at 15 a second: the player labels of the six windows agree with
+those at 30 on 99.2 to 99.8 % of the frames (labels renamed where a
+window names the pair the other way round), except C2 30:00-32:00,
+where at 30 a second the near pair swapped for 100 s and at 15 they
+did not (checked on crops). Hits and rallies: see Hits.
+
+Tried and dropped: a window of three frames every second or third
+frame instead of every frame (the ball found on A 86.4 to 85.2 and
+84.6 %, false 3.7 to 4.2 and 6.9 %; on C false 3.8 to 5.5 and 7.0 %);
+a leaner arc fit in the ball events (3 s a window, one event on A
+25:00 changes). Not done: `scan` keeps the GPU 80 % busy, the people
+detector is a fifth of it, so detecting the near and the far half of
+the court at their own sizes would save some 15 s; pose crops in
+batches of a frame's players would save some 25 s but move the key
+points by 2 px (median, letterboxing), which would need the models
+trained again.

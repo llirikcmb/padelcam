@@ -84,15 +84,20 @@ def find(
 
 
 def detect(
-    path: Path | str, start_s: float = 0.0, end_s: float | None = None
+    path: Path | str,
+    start_s: float = 0.0,
+    end_s: float | None = None,
+    frames: Iterable[video.Frame] | None = None,
 ) -> list[float]:
-    """Cut times in a recording, every frame compared with the one before."""
+    """Cut times in a recording, every frame compared with the one before.
+    `frames`: every frame of that stretch, already decoded (see video.share)."""
     times: list[float] = []
     shares: list[float] = []
     spreads: list[float] = []
     prev = None
-    for fr in video.frames(path, start_s=start_s, end_s=end_s):
-        cur = _small(fr.image)
+    if frames is None:
+        frames = video.frames(path, start_s=start_s, end_s=end_s)
+    for fr, cur in video.prefetch(frames, lambda fr: _small(fr.image)):
         share, spread = (0.0, 0.0) if prev is None else change(prev, cur)
         times.append(fr.t_s)
         shares.append(share)

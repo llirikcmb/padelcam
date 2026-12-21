@@ -15,7 +15,7 @@ class EchoNet(torch.nn.Module):
 def detector():
     d = detect.BallDetector.__new__(detect.BallDetector)
     d.device = torch.device("cpu")
-    d.net, d.half, d.threshold = EchoNet(), False, 0.5
+    d.net, d.half, d.threshold, d.stride = EchoNet(), False, 0.5, 1
     d._norm = (torch.zeros(3, 1, 1), torch.ones(3, 1, 1))
     return d
 
@@ -27,6 +27,24 @@ def test_every_frame_gets_its_own_heatmaps():
         assert len(hms) == n
         for k, hm in enumerate(hms):
             assert np.allclose(hm, 1 / (1 + np.exp(-10 * k / 255)), atol=1e-4)
+
+
+def test_a_stride_runs_fewer_windows_and_still_covers_every_frame():
+    for stride in (1, 2, 3):
+        for n in (1, 2, 3, 4, 7, 8):
+            d = detector()
+            d.stride, calls = stride, []
+            net = d.net
+            d.net = lambda x, net=net, calls=calls: calls.append(1) or net(x)
+            images = [np.full((90, 160, 3), (0, 0, 10 * k), np.uint8) for k in range(n)]
+            hms = list(d.heatmaps(images))
+            assert len(hms) == n
+            for k, hm in enumerate(hms):
+                assert np.allclose(hm, 1 / (1 + np.exp(-10 * k / 255)), atol=1e-4)
+            if stride == 1:
+                assert len(calls) == n + 2
+            if stride == 3:
+                assert len(calls) == -(-n // 3)
 
 
 def test_blobs_are_weighted_centres():
@@ -101,6 +119,39 @@ def test_a_stronger_ball_takes_over_from_a_longer_one():
     for i in range(20, 40):
         assert abs(pts[i].x - xs[i - 20]) < 3
     assert abs(pts[5].x - 125.0) < 3 and abs(pts[50].x - 350.0) < 3
+
+
+def test_the_ball_does_not_jump_to_another_faster_than_it_flies():
+    """Ours flies until it is hidden behind a player (frame 20); a weaker
+    ball of the next court, far across the picture, starts a frame
+    before. Taking it would mean a 900 px jump in a frame."""
+    cands = []
+    for i in range(30):
+        cs = [(1100.0 + 5 * i, 300.0 + 3 * i, 3.0, 0.8)] if i <= 20 else []
+        if i >= 19:
+            cs.append((300.0 + 3 * (i - 19), 350.0, 1.0, 0.45))
+        cands.append(cs)
+    pts = track.ball_track(cands, 25.0)
+    assert all(abs(pts[i].x - (1100 + 5 * i)) < 3 for i in range(21))
+    assert all(p is None for p in pts[21:])
+
+
+def test_the_ball_does_not_arrive_faster_than_the_faint_one_then_moves(monkeypatch):
+    """Ours flies until a player catches it (frame 20). Four frames on, a
+    faint thing 300 px off creeps 3 px a frame: a shoe behind the far
+    glass. The ball would have had to fly 75 px a frame to get there and
+    then stop dead."""
+    cands = []
+    for i in range(32):
+        cs = [(1100.0 + 5 * i, 300.0 + 3 * i, 3.0, 0.8)] if i <= 20 else []
+        if 24 <= i < 30:
+            cs.append((900.0 + 3 * (i - 24), 150.0, 1.0, 0.5))
+        cands.append(cs)
+    pts = track.ball_track(cands, 25.0)
+    assert all(abs(pts[i].x - (1100 + 5 * i)) < 3 for i in range(21))
+    assert all(p is None for p in pts[21:])
+    monkeypatch.setattr(track, "ARRIVE_ROUNDS", 0)
+    assert track.ball_track(cands, 25.0)[26] is not None
 
 
 def test_score_counts_found_and_false():

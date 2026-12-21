@@ -84,6 +84,7 @@ get match_c2 afAFDLU3v9s
 get match_d Jy5_QcwCf8U
 get_audio match_a CkVep4rP2dI
 get_audio match_c sW1huGNKY8U
+get_audio match_c2 afAFDLU3v9s
 get_audio match_d Jy5_QcwCf8U
 if [ "${EXTRA:-0}" = "1" ]; then
     get extra_scimx2 vBysqImXIGM

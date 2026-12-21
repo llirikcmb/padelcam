@@ -90,6 +90,22 @@ def main(argv: list[str] | None = None) -> int:
     _window(p)
 
     p = command(
+        "scan", _scan, "1-3. track, ball and cuts in one pass over the video (GPU)"
+    )
+    p.add_argument("video", type=Path)
+    p.add_argument("--tracks", type=Path, required=True, help="tracks .jsonl")
+    p.add_argument("--ball", type=Path, required=True, help="ball candidates .jsonl")
+    p.add_argument("--cuts", type=Path, required=True, help="cuts .json")
+    _window(p)
+    p.add_argument(
+        "--plate", type=Path, help="clean plate image (cached here if missing)"
+    )
+    p.add_argument(
+        "--no-appearance", action="store_true", help="skip appearance descriptors"
+    )
+    _settings(p)
+
+    p = command(
         "players", _players, "4. the four players and their positions, from tracks"
     )
     p.add_argument("tracks", type=Path, help="output of `padelcam track`")
@@ -151,6 +167,41 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--hits-out", type=Path, help="hits .csv, with their rally")
     p.add_argument("--no-audio", action="store_true", help="ignore the sound")
     p.add_argument("--labels", type=Path, help="hit_labeler .csv: score against it")
+    _settings(p)
+
+    # what the client gets
+    p = command(
+        "report",
+        _report,
+        "8. the match report and videos: condensed match, highlights",
+    )
+    p.add_argument("rallies", type=Path, help="rallies .csv of `padelcam rallies`")
+    p.add_argument("--hits", type=Path, required=True, help="its hits .csv")
+    p.add_argument(
+        "--positions",
+        type=Path,
+        required=True,
+        help="`padelcam players --positions` output",
+    )
+    p.add_argument("--ball", type=Path, required=True, help="`padelcam ball` output")
+    p.add_argument("--court", type=Path, required=True, help="court_<match>.json")
+    p.add_argument("--tracks", type=Path, required=True, help="`padelcam track` output")
+    p.add_argument("--cuts", type=Path, metavar="JSON", help="`padelcam cuts` output")
+    p.add_argument(
+        "--video", type=Path, help="the recording (default: the ball file's)"
+    )
+    p.add_argument("--audio", type=Path, help="its sound, if not in the video file")
+    p.add_argument("--out", type=Path, required=True, help="folder for everything")
+    p.add_argument("--top", type=int, default=5, help="rallies in the highlights")
+    p.add_argument("--no-video", action="store_true", help="the report alone")
+    p.add_argument(
+        "--epic", action="store_true", help="also highlights with the announcer"
+    )
+    p.add_argument(
+        "--data-view",
+        action="store_true",
+        help="also highlights on the rendered court, no pixel of the footage",
+    )
     _settings(p)
 
     # training and measuring
@@ -360,12 +411,17 @@ def _drift(args) -> int:
 # --- the stages
 
 
-def _track(args) -> int:
+def _track(args, frames=None) -> int:
     from padelcam import detect, people
 
     settings = config.load_settings(args.settings)
     detector = detect.make_detector(settings.detector)
-    tracker = detect.make_tracker(settings.tracker, detector.names)
+    # the tracker keeps a lost track for as long, in seconds, however often it is fed
+    every = settings.people_every
+    tcfg = settings.tracker.model_copy(
+        update={"track_buffer": round(settings.tracker.track_buffer / every)}
+    )
+    tracker = detect.make_tracker(tcfg, detector.names)
     info = video.probe(args.video)
     detector.warmup((info.height, info.width))
     plate = None
@@ -385,7 +441,14 @@ def _track(args) -> int:
 
     def rows():
         for fr, tracks, ms in people.track(
-            args.video, settings, detector, tracker, args.start, _end(args), plate
+            args.video,
+            settings,
+            detector,
+            tracker,
+            args.start,
+            _end(args),
+            plate,
+            frames,
         ):
             stats["n"] += 1
             stats["infer"] += ms
@@ -396,6 +459,7 @@ def _track(args) -> int:
         "frame_size": [info.width, info.height],
         "fps": info.fps,
         "processing_fps": settings.processing_fps,
+        "people_every": settings.people_every,
         "detector": settings.detector.model_dump(),
         "tracker": settings.tracker.model_dump(),
         "appearance": plate is not None,
@@ -410,15 +474,50 @@ def _track(args) -> int:
     return 0
 
 
-def _cuts(args) -> int:
+def _cuts(args, frames=None) -> int:
     from padelcam import cuts
 
-    found = cuts.detect(args.video, args.start, _end(args))
+    found = cuts.detect(args.video, args.start, _end(args), frames)
     cuts.save(args.out, found, args.video, args.start, _end(args))
     print(f"{len(found)} cuts -> {args.out}")
     for t in found:
         print(f"  {int(t // 60)}:{t % 60:05.2f}")
     return 0
+
+
+def _scan(args) -> int:
+    """`track`, `ball` and `cuts` in one pass over the recording: each
+    stage in a thread of its own on the frames it takes, decoded once."""
+    from argparse import Namespace
+
+    settings = config.load_settings(args.settings)
+    fps = video.probe(args.video).fps
+    step = max(1, round(fps / settings.processing_fps))
+    common = {
+        "video": args.video,
+        "start": args.start,
+        "duration": args.duration,
+        "settings": args.settings,
+    }
+    track = Namespace(
+        **common, out=args.tracks, plate=args.plate, no_appearance=args.no_appearance
+    )
+    ball = Namespace(**common, out=args.ball, weights=None)
+    cut = Namespace(**common, out=args.cuts)
+    for path in (args.tracks, args.ball, args.cuts):
+        path.parent.mkdir(parents=True, exist_ok=True)
+    t0 = time.perf_counter()
+    frames = video.frames(args.video, start_s=args.start, end_s=_end(args))
+    codes = video.share(
+        frames,
+        [
+            (step, lambda fr: _track(track, fr)),
+            (step, lambda fr: _ball(ball, fr)),
+            (1, lambda fr: _cuts(cut, fr)),
+        ],
+    )
+    print(f"scan: {time.perf_counter() - t0:.0f} s")
+    return max(codes)
 
 
 def _players(args) -> int:
@@ -500,7 +599,7 @@ def _players(args) -> int:
     return 0
 
 
-def _ball(args) -> int:
+def _ball(args, frames=None) -> int:
     from padelcam.ball import detect
 
     settings = config.load_settings(args.settings)
@@ -516,6 +615,9 @@ def _ball(args) -> int:
         step,
         args.start,
         _end(args),
+        cfg.compile,
+        frames,
+        cfg.stride,
     )
     wall = time.perf_counter() - t0
     print(
@@ -588,6 +690,7 @@ def _rallies(args) -> int:
             rallies.Model.load(settings.rallies.model),
             header["net_stops"],
             cuts.load(args.cuts),
+            header.get("catches", []),
         )
     except ValueError as e:
         return _fail(f"{args.poses}: {e}")
@@ -595,6 +698,7 @@ def _rallies(args) -> int:
     print(
         f"{len(found)} rallies "
         f"({sum(r.end_by == rallies.BY_NET for r in found)} end at the net, "
+        f"{sum(r.end_by == rallies.BY_CATCH for r in found)} at a catch, "
         f"{sum(len(r.hits) == 1 for r in found)} of one serve), "
         f"{len(kept)} of {len(chosen)} hits in them ({_used(with_sound)})"
     )
@@ -614,6 +718,48 @@ def _rallies(args) -> int:
             f"end {s.end_ok}/{s.judged}"
         )
         print(f"  hits in rallies, {hits.score_text(kept, args.labels)}")
+    return 0
+
+
+def _report(args) -> int:
+    import shutil
+
+    from padelcam import booking, reel, report
+
+    settings = config.load_settings(args.settings)
+    b = booking.load(
+        args.rallies,
+        args.hits,
+        args.positions,
+        args.ball,
+        args.court,
+        args.tracks,
+        args.cuts,
+        args.video,
+        args.audio,
+    )
+    data = report.write(b, args.out)
+    print(
+        f"{data['rallies']} rallies, ball in play {data['in_play_share'] * 100:.0f}% "
+        f"of the time, {data['shots']} shots"
+    )
+    shutil.copyfile(args.rallies, args.out / "rallies.csv")
+    shutil.copyfile(args.hits, args.out / "hits.csv")
+    print(f"  -> {args.out / 'report.html'}, report.json, rallies.csv, hits.csv")
+    if args.no_video:
+        return 0
+    s = reel.condensed(b, args.out / "condensed.mp4")
+    print(f"  -> {args.out / 'condensed.mp4'} ({s:.0f} s of {b.end - b.start:.0f} s)")
+    variants = [(False, False)]
+    if args.epic or args.data_view:
+        variants.append((args.epic, args.data_view))
+    for epic, data_view in variants:
+        name = "highlights" + ("_epic" if epic else "") + ("_data" if data_view else "")
+        out = args.out / f"{name}.mp4"
+        s = reel.highlights(
+            b, out, args.top, epic, data_view, settings.hits.pose_weights
+        )
+        print(f"  -> {out} ({s:.0f} s)")
     return 0
 
 

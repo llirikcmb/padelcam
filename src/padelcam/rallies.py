@@ -19,10 +19,25 @@ log-odds that the ball is in play.
 A rally is a stretch in play (short dips bridged, short stretches
 dropped) with the hits found in it and just before it: it starts at
 its first hit and ends a little after its last one, or where the ball
-falls at the net and stays there. Edited uploads jump from the end of
+falls at the net and stays there, or where a player catches it (see
+padelcam.catches). A fault into the net and the next serve can fall in
+one stretch in play: a serve after a ball left at the net or caught
+starts the next rally; the touches of the dead ball before it are
+dropped. Edited uploads jump from the end of
 one point to the next serve: an edit cut ends a rally and the pose
 windows stop at it. Hits outside every rally are balls
 knocked about between points and are dropped.
+
+A rally opens with a serve, and before a serve the server stands behind
+their service line (the rules) and the receivers deep on the other half
+(the custom; the server's partner may stand anywhere, and does). So the
+hits of a rally before the first one with such a server seen in the
+OPEN_LOOK_S before it are balls passed across between points (one
+player turned away, the "server" in the middle of the service box), and
+a rally without one is dropped. Who hit is not asked: the hitter is
+sometimes the wrong one of two players near the ball, and the stance
+holds well into many rallies. Where it cannot be seen (the first
+seconds of the poses, or after an edit cut) any hit may open a rally.
 
 Except a lone serve: a fault into the net or out ends the point before
 the players move, so no stretch is in play. A hit from the serve
@@ -66,6 +81,7 @@ from padelcam.pose import (
     R_WRIST,
     Poses,
 )  # fmt: skip
+from padelcam.serves import RECEIVER_DEPTH_M, SERVER_DEPTH_M
 
 STEP_S = 0.25  # pose samples this far apart
 SPEED_S = 1.0  # a player's speed over this span
@@ -79,14 +95,18 @@ MIN_LEN_S = 1.0  # shorter stretches are dropped
 LEAD_S = 2.0  # hits this long before a stretch belong to it
 TAIL_S = 1.1  # a rally ends this long after its last hit
 NET_EARLY_S = 0.2  # the end is put this long before it
+CATCH_S = 0.15  # a "hit" this soon before a catch is the catch itself
 END_TOL_S = 2.5  # a start or end this close to the labelled one is right
 # a lone serve (see the module text)
 SERVE_REACH = 3.0  # far server: box heights the ball gets from the box centre
 SERVE_RISE = 0.3  # near server: box heights the ball rises above the elbows
 SERVE_CLEAR_S = 3.0  # not this soon before a rally (its own serve's lead-up)
 
+OPEN_LOOK_S = 2.0  # a rally's first hit: a server (see servers) this long before
+
 # Rally.end_by, how the end was found (kept in rallies.csv)
 BY_NET = "net"  # the ball stopped at the net
+BY_CATCH = "catch"  # a player caught the ball
 BY_LAST_HIT = "last hit"  # TAIL_S after the last hit
 BY_SERVE = "serve"  # a lone serve (a fault): TAIL_S after it
 
@@ -255,7 +275,7 @@ class Rally:
     start: float
     end: float
     hits: list[HitCandidate]
-    end_by: str  # BY_NET, BY_LAST_HIT or BY_SERVE
+    end_by: str  # BY_NET, BY_CATCH, BY_LAST_HIT or BY_SERVE
 
 
 def assemble(
@@ -264,11 +284,12 @@ def assemble(
     log_odds: np.ndarray,
     stops: list[float] = (),
     cuts: list[float] = (),
+    catches: list[float] = (),
 ) -> list[Rally]:
     """The rallies, from the hits and the in-play log-odds at times `t`:
     each stretch in play with the hits in it and up to LEAD_S before it,
-    ending TAIL_S after its last hit or where the ball stops at the net
-    (`stops`). An edit cut (`cuts`) ends a rally: no rally, and no
+    ending TAIL_S after its last hit, where the ball stops at the net
+    (`stops`) or where it is caught (`catches`). An edit cut (`cuts`) ends a rally: no rally, and no
     lead-in, reaches across one. See the module text."""
     cuts = sorted(cuts)
     out = []
@@ -280,21 +301,82 @@ def assemble(
             if end - start < MIN_LEN_S:
                 continue
             lead = max([start - LEAD_S, *(c for c in cuts if c <= start + 1e-6)])
-            hits = [h for h in chosen if lead <= h.t <= end and id(h) not in taken]
-            if not hits:
-                continue
-            rally_end, end_by = hits[-1].t + TAIL_S, BY_LAST_HIT
-            for j, hit in enumerate(hits):
-                next_t = hits[j + 1].t if j + 1 < len(hits) else hit.t + RALLY_GAP_S
-                stop = next((s for s in stops if hit.t + 0.1 < s < next_t), None)
-                if stop is not None:  # the ball stopped at the net after this hit
-                    hits = hits[: j + 1]
-                    rally_end, end_by = max(stop - NET_EARLY_S, hit.t), BY_NET
-                    break
-            rally_end = min([rally_end, *(c for c in cuts if c > hits[-1].t)])
-            taken.update(map(id, hits))
-            out.append(Rally(hits[0].t, rally_end, hits, end_by))
+            rest = [h for h in chosen if lead <= h.t <= end and id(h) not in taken]
+            while rest:  # a dead ball ends a rally; a serve may follow
+                hits, rest = _until_dead(rest, stops, catches)
+                dead = _dead_ball(hits[-1], rest, stops, catches)
+                # touches of the dead ball until the next serve
+                rest = list(itertools.dropwhile(lambda h: not serves(h), rest))
+                if dead is None:
+                    rally_end, end_by = hits[-1].t + TAIL_S, BY_LAST_HIT
+                else:  # at the net or in a hand after the last hit
+                    rally_end, end_by = dead
+                rally_end = min([rally_end, *(c for c in cuts if c > hits[-1].t)])
+                taken.update(map(id, hits))
+                if end_by == BY_CATCH and len(hits) == 1 and not serves(hits[0]):
+                    continue  # one touch and caught: a ball passed between points
+                out.append(Rally(hits[0].t, rally_end, hits, end_by))
     return out
+
+
+def servers(poses: Poses) -> np.ndarray:
+    """(n, 4) bool: which player stands as a server in each pose sample:
+    behind their service line, with the receivers in view and all deep on
+    the other half. Where the partner stands the rules leave free, so it is
+    not asked (padelcam.hits.serving asks it: the partner at the net)."""
+    y = poses.XY[..., 1]
+    seen = ~np.isnan(y)
+    near = y > NET_Y
+    depth = np.abs(y - NET_Y)
+    out = np.zeros(y.shape, bool)
+    for i in range(len(y)):
+        for p in range(y.shape[1]):
+            if not seen[i, p] or depth[i, p] < SERVER_DEPTH_M:
+                continue
+            rcv = seen[i] & (near[i] != near[i, p])
+            out[i, p] = rcv.any() and bool(np.all(depth[i, rcv] >= RECEIVER_DEPTH_M))
+    return out
+
+
+def opens(hit: HitCandidate, t: np.ndarray, srv: np.ndarray, cuts=()) -> bool:
+    """Whether `hit` may be a rally's first: someone stood as a server
+    (`srv`, from `servers`, at pose times `t`) within OPEN_LOOK_S before
+    it, or that could not be seen: too near the start of the poses or an
+    edit cut."""
+    t0 = max([t[0] if len(t) else hit.t, *(c for c in cuts if c <= hit.t)])
+    win = (t >= hit.t - OPEN_LOOK_S) & (t <= hit.t + 0.1)
+    return hit.t - t0 < OPEN_LOOK_S or not win.any() or bool(srv[win].any())
+
+
+def _dead_ball(
+    hit: HitCandidate,
+    rest: list[HitCandidate],
+    stops: list[float],
+    catches: list[float] = (),
+) -> tuple[float, str] | None:
+    """Where the rally ends if the ball goes dead after `hit`, before the
+    next hit (the first of `rest`): NET_EARLY_S before it stops at the net,
+    or where it is caught, and how (BY_NET, BY_CATCH). A catch is taken up
+    to CATCH_S after the next hit: that "hit" is the catch itself."""
+    next_t = rest[0].t if rest else hit.t + RALLY_GAP_S
+    found = [(s - NET_EARLY_S, BY_NET) for s in stops if hit.t + 0.1 < s < next_t]
+    found += [(c, BY_CATCH) for c in catches if hit.t + 0.1 < c < next_t + CATCH_S]
+    if not found:
+        return None
+    end, by = min(found)
+    return max(end, hit.t), by
+
+
+def _until_dead(
+    hits: list[HitCandidate], stops: list[float], catches: list[float] = ()
+) -> tuple[list[HitCandidate], list[HitCandidate]]:
+    """`hits` split after the first one the ball goes dead after (stops at
+    the net or is caught): the hits of one rally, and those after it (a
+    stretch in play can hold a fault into the net and the next serve)."""
+    for j, hit in enumerate(hits):
+        if _dead_ball(hit, hits[j + 1 :], stops, catches) is not None:
+            return hits[: j + 1], hits[j + 1 :]
+    return hits, []
 
 
 def served(c: HitCandidate) -> bool:
@@ -307,12 +389,19 @@ def served(c: HitCandidate) -> bool:
     return f.get("serve_reach", -9.0) > SERVE_REACH
 
 
+def serves(c: HitCandidate, serve=served) -> bool:
+    """Whether `c` is a serve: hit from the serve formation, and the ball
+    flew off like a serve (`serve`)."""
+    return c.hitter is not None and c.features.get("formation", 0.0) >= 0.5 and serve(c)
+
+
 def lone_serves(
     found: list[Rally],
     chosen: list[HitCandidate],
     stops: list[float] = (),
     cuts: list[float] = (),
     serve=served,
+    catches: list[float] = (),
 ) -> list[Rally]:
     """`found` and a rally of one serve (a fault) for each hit that no
     rally took, comes from the serve formation, is not just before or in
@@ -322,17 +411,11 @@ def lone_serves(
     for hit in chosen:
         if (
             id(hit) in taken
-            or hit.hitter is None
-            or hit.features.get("formation", 0.0) < 0.5
             or any(r.start - SERVE_CLEAR_S <= hit.t <= r.end + 0.5 for r in out)
-            or not serve(hit)
+            or not serves(hit, serve)
         ):
             continue
-        stop = next((s for s in stops if hit.t + 0.1 < s < hit.t + RALLY_GAP_S), None)
-        if stop is not None:
-            end, end_by = max(stop - NET_EARLY_S, hit.t), BY_NET
-        else:
-            end, end_by = hit.t + TAIL_S, BY_SERVE
+        end, end_by = _dead_ball(hit, [], stops, catches) or (hit.t + TAIL_S, BY_SERVE)
         end = min([end, *(c for c in cuts if c > hit.t)])
         out.append(Rally(hit.t, end, [hit], end_by))
     return sorted(out, key=lambda r: r.start)
@@ -383,9 +466,11 @@ def find(
     model: Model,
     stops: list[float] = (),
     cuts: list[float] = (),
+    catches: list[float] = (),
 ) -> list[Rally]:
     """The rallies, from the decoded hits, the players' poses, the in-play
-    model, the net stops and the edit cuts (see the module text)."""
+    model, the net stops, the edit cuts and the catches (see the module
+    text)."""
     if abs(model.step_s - poses.step_s) > 1e-6:
         raise ValueError(
             f"poses sampled every {poses.step_s} s, the model was trained on "
@@ -393,8 +478,38 @@ def find(
         )
     X, names = features(poses, cuts)
     log_odds = model.log_odds(X[:, [names.index(n) for n in model.features]])
-    found = assemble(chosen, poses.t, log_odds, stops, cuts)
-    return lone_serves(found, chosen, stops, cuts)
+    found = assemble(chosen, poses.t, log_odds, stops, cuts, catches)
+    return apart(
+        lone_serves(
+            after_serve(found, poses, cuts), chosen, stops, cuts, catches=catches
+        )
+    )
+
+
+def after_serve(
+    found: list[Rally], poses: Poses, cuts: list[float] = ()
+) -> list[Rally]:
+    """`found` from the first hit of each that `opens` a rally; a rally with
+    none is dropped (balls passed about between points)."""
+    srv = servers(poses)
+    out = []
+    for r in found:
+        hits = list(
+            itertools.dropwhile(lambda h: not opens(h, poses.t, srv, cuts), r.hits)
+        )
+        if hits:
+            r.hits, r.start = hits, hits[0].t
+            out.append(r)
+    return out
+
+
+def apart(rallies: list[Rally]) -> list[Rally]:
+    """`rallies` (in time order) with each ending by the time the next
+    starts: a rally of balls knocked about after a point may run into the
+    next one."""
+    for r, nxt in itertools.pairwise(rallies):
+        r.end = min(r.end, nxt.start)
+    return rallies
 
 
 def train(plan: list[dict]) -> tuple[Model, str]:
