@@ -471,19 +471,24 @@ def find(
     """The rallies, from the decoded hits, the players' poses, the in-play
     model, the net stops, the edit cuts and the catches (see the module
     text)."""
-    if abs(model.step_s - poses.step_s) > 1e-6:
-        raise ValueError(
-            f"poses sampled every {poses.step_s} s, the model was trained on "
-            f"{model.step_s} s"
-        )
-    X, names = features(poses, cuts)
-    log_odds = model.log_odds(X[:, [names.index(n) for n in model.features]])
+    log_odds = in_play_log_odds(poses, model, cuts)
     found = assemble(chosen, poses.t, log_odds, stops, cuts, catches)
     return apart(
         lone_serves(
             after_serve(found, poses, cuts), chosen, stops, cuts, catches=catches
         )
     )
+
+
+def in_play_log_odds(poses: Poses, model: Model, cuts: list[float] = ()) -> np.ndarray:
+    """The in-play model's log-odds at each pose sample."""
+    if abs(model.step_s - poses.step_s) > 1e-6:
+        raise ValueError(
+            f"poses sampled every {poses.step_s} s, the model was trained on "
+            f"{model.step_s} s"
+        )
+    X, names = features(poses, cuts)
+    return model.log_odds(X[:, [names.index(n) for n in model.features]])
 
 
 def after_serve(

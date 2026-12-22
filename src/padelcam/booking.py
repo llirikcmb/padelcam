@@ -9,9 +9,13 @@ import csv
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from padelcam import config, cuts, video
 from padelcam.config import CourtConfig
+
+if TYPE_CHECKING:
+    from padelcam.ball.foreign import Play
 
 
 @dataclass
@@ -113,15 +117,18 @@ def _read_positions(path: Path) -> dict[int, dict[str, Placed]]:
     return out
 
 
-def _read_ball(path: Path, court: Path, tracks: Path) -> tuple[dict, float, str]:
+def _read_ball(
+    path: Path, court: Path, tracks: Path, play: Play | None
+) -> tuple[dict, float, str]:
     from padelcam.ball.detect import read_candidates
-    from padelcam.ball.reject import rejector
+    from padelcam.ball.foreign import rejector
     from padelcam.ball.track import ball_track
 
     header, rows = read_candidates(path)
     fps = header["fps"]
     frames = [r[0] for r in rows]
-    track = ball_track([r[2] for r in rows], fps, rejector(fps, court, tracks, frames))
+    reject = rejector(header, rows, court, tracks, play)
+    track = ball_track([r[2] for r in rows], fps, reject)
     ball = {f: (p.x, p.y, p.seen) for f, p in zip(frames, track) if p is not None}
     return ball, fps, header["video"]
 
@@ -137,13 +144,15 @@ def load(
     video_path: Path | None = None,
     sound: Path | None = None,
     name: str | None = None,
+    play: Play | None = None,
 ) -> Booking:
     """A booking from the stage outputs: `padelcam rallies` (rallies and
     hits .csv), `padelcam players --positions`, `padelcam ball`, the court
     calibration and the people tracks (to clean the ball track as the hit
-    stage does). The recording is the ball file's unless given."""
+    stage does; with `play`, padelcam.ball.foreign's rules too). The
+    recording is the ball file's unless given."""
     rally_list, hit_list = _read_rallies(Path(rallies), Path(hits))
-    ball_xy, fps, ball_video = _read_ball(Path(ball), Path(court), Path(tracks))
+    ball_xy, fps, ball_video = _read_ball(Path(ball), Path(court), Path(tracks), play)
     vid = Path(video_path or ball_video)
     info = video.probe(vid)
     pos = _read_positions(Path(positions))

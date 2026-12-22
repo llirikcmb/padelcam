@@ -8,6 +8,8 @@ frame numbers and times are of those files. Used to train the models
 |---|---|---|
 | `ball_train_a.csv` | A 20:00-25:00 | training the ball detector |
 | `ball_train_c2.csv` | C2 20:00-25:00 | training the ball detector |
+| `ball_train_c2_3000.csv` | C2 50:00-55:00 | setting the ball's in-play rules (`padelcam.ball.foreign`); a training try, not kept |
+| `ball_train_e.csv` | E 30:00-35:00 | a training try, not kept |
 | `ball_eval_a.csv` | A 25:00-30:00 | measuring the ball |
 | `ball_eval_c.csv` | C 20:00-25:00 | measuring the ball |
 | `ball_eval_d.csv` | D 20:00-25:00 | measuring the ball (fresh match) |

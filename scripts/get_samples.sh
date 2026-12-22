@@ -17,6 +17,10 @@
 #   match_d  Explore Padel, "Intermediate LvL 3+ | New Partner | Full Match"
 #            a third venue, transparent walls, matches on the next courts,
 #            1080p25, 34 min; the fresh match C' for the final numbers
+#   match_e  Padel Match Point, "Padel Match level 3 | Game Padel Center |
+#            full match", another club, camera further back from the glass,
+#            courts in play behind the far wall, 83 min; training material
+#            for balls behind the far glass, never measured on
 #
 # `EXTRA=1` also fetches two reserves: the second SCI-MX exhibition
 # (Augsburger/Lebron vs Garrido/Yanguas, 30 min) and the FIP World
@@ -28,6 +32,11 @@
 # Video only, H.264 when YouTube offers it, so OpenCV decodes it with the
 # stock FFmpeg; the sound of the matches hits are measured on goes to a
 # separate <name>.audio.m4a (the hit model can use the click of the ball).
+# When YouTube asks to sign in ("confirm you're not a bot"), pass yt-dlp
+# your own browser's cookies: `YTDLP_ARGS="--cookies-from-browser firefox"`.
+# Without a JavaScript runtime yt-dlp sees few formats ("Requested format is
+# not available"): install `yt-dlp[default]` and add `--js-runtimes node`
+# (deno is used without the flag).
 # Needs yt-dlp: `uv tool install yt-dlp` or any recent version on PATH. A
 # file that is already complete is skipped.
 set -eu
@@ -57,7 +66,7 @@ get() {
         return
     fi
     echo "get   $name (youtube $id)"
-    $YTDLP --no-warnings --no-playlist \
+    $YTDLP --no-warnings --no-playlist ${YTDLP_ARGS:-} \
         -f "bv*[height<=1080][vcodec^=avc1][ext=mp4]/bv*[height<=1080][ext=mp4]/bv*[height<=1080]" \
         --merge-output-format mp4 \
         -o "$out" "https://www.youtube.com/watch?v=$id"
@@ -73,7 +82,7 @@ get_audio() {
         return
     fi
     echo "get   $name sound (youtube $id)"
-    $YTDLP --no-warnings --no-playlist -f "bestaudio[ext=m4a]" \
+    $YTDLP --no-warnings --no-playlist ${YTDLP_ARGS:-} -f "bestaudio[ext=m4a]" \
         -o "$out" "https://www.youtube.com/watch?v=$id"
 }
 
@@ -82,10 +91,12 @@ get match_b Qg4o87Yvw8M
 get match_c sW1huGNKY8U
 get match_c2 afAFDLU3v9s
 get match_d Jy5_QcwCf8U
+get match_e q82J5AsH3mc
 get_audio match_a CkVep4rP2dI
 get_audio match_c sW1huGNKY8U
 get_audio match_c2 afAFDLU3v9s
 get_audio match_d Jy5_QcwCf8U
+get_audio match_e q82J5AsH3mc
 if [ "${EXTRA:-0}" = "1" ]; then
     get extra_scimx2 vBysqImXIGM
     get extra_fip2024_broadcast cYE-wOiUwpA

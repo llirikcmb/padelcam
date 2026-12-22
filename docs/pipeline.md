@@ -68,6 +68,10 @@ Output: positions in metres per frame, a handover log, and with
   shoe or a ball behind the far glass, taken while ours was in a hand).
 - Dropped: balls of other courts (a gravity and drag fit against the
   camera pose), balls carried by a player, reflections in the glass.
+- In the report's track also, once the poses are made: small faint
+  balls outside our court not at one of our players' hands, shoes, and
+  balls outside our court between rallies not at one of our players
+  (`padelcam.ball.foreign`). The hit candidates do without these.
 
 Code: `padelcam.ball`.
 
@@ -124,7 +128,8 @@ hits with their rally. Code: `padelcam.rallies`.
 ## Report and videos (`report`)
 
 `report` reads the rallies with their hits, the players' positions, the
-ball track and the calibration, and writes into one folder per booking:
+ball track, the poses and the calibration, and writes into one folder
+per booking:
 
 - `report.html` and `report.json`: the rallies, how much of the time
   the ball was in play, the shots; per player shots, rallies they hit

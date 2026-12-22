@@ -1,0 +1,276 @@
+"""Balls of other courts, told apart by what the later stages know: when
+the ball is in play (the in-play model, from the players' poses), where
+our players stand and where their hands are. These rules clean the final
+ball track (the report, `padelcam ball-eval`); the hit candidates are
+found before the poses and do without them.
+
+The next court's ball, seen through the far glass or past a side wall,
+is small and faint and mostly flies while ours is out of play. In the
+picture our court is the floor between its side walls, and above it only
+up to the foot of the far wall; "outside" is the rest. A ball high above
+our court is outside in the picture too, and so is one at a far player's
+feet against the back glass, so no rule throws a tracklet out for being
+outside alone. Each rule is on a tracklet (padelcam.ball.track):
+
+1. Weak and outside. At least half outside our court, small (an extent under
+   WEAK_EXTENT_PX) and faint (a mean peak under WEAK_PEAK). Kept if it
+   starts or ends at a hand of one of our players (within WRIST_REACH of
+   their box height): a far player bouncing the ball before the serve,
+   the ball at a far racket.
+2. At the feet. At least FEET_SHARE of its points in the bottom band of
+   one person's box (from FEET_BAND of its height down to just below
+   it), barely moving up or down in the box (under FEET_SPREAD): a shoe,
+   anyone's. A runner's supporting foot stays put while the box moves on
+   and the other foot moves with it; neither moves up or down in the box.
+3. In a pause. At least half between rallies (the in-play stretches widened by
+   PAUSE_MARGIN_S; stretches shorter than MIN_RALLY_S are a server
+   bouncing the ball and are left out), at least half outside, and
+   neither end within PAUSE_REACH box heights of one of our players:
+   someone else's ball. Kept if it comes out of the blind zone: it starts
+   at an edge of the picture (within EDGE of its size) and reaches our
+   near half. A lob that left the picture at the top, a ball back from a
+   corner out of sight: its link to a player is out of the picture.
+
+Thresholds were set on A, C and C2 50:00 (docs/measurements.md).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from padelcam import config, cuts, rallies
+from padelcam.ball.carried import Box, load_boxes
+from padelcam.ball.reject import rejector as court_rejector
+from padelcam.ball.track import Tracklet
+from padelcam.camera import Camera
+from padelcam.court import LENGTH_M, NET_Y, WIDTH_M
+from padelcam.hits import Player, load_positions
+from padelcam.pose import WRISTS, Poses
+
+OUTLINE_PX = 15.0  # our court's side walls are widened by this in the picture
+WEAK_EXTENT_PX = 100.0
+WEAK_PEAK = 0.55
+WRIST_REACH = 0.3  # box heights from a wrist
+WRIST_CONF = 0.3  # wrists the pose model is less sure of are not used
+POSE_NEAR_S = 0.3  # pose samples this close in time count
+FEET_BAND = 0.8  # the bottom band of a box: from this share of its height
+FEET_BELOW = 1.08  # down to this
+FEET_SIDE = 0.15  # the box widened by this share of its width on each side
+FEET_SHARE = 0.7
+FEET_SPREAD = 0.1  # relative height in the box
+FEET_MIN_POINTS = 3
+PAUSE_MARGIN_S = 1.0
+MIN_RALLY_S = 1.2
+PAUSE_REACH = 0.5  # box heights from one of our players' boxes
+EDGE = 0.05  # share of the picture's width or height
+
+
+class Picture:
+    """Our court in the picture: what lies inside it, and its near half."""
+
+    def __init__(self, cam: Camera):
+        def line(points: np.ndarray, by: int) -> np.ndarray:
+            uv = cam.project(points)
+            return uv[np.argsort(uv[:, by])]
+
+        xs = np.linspace(0.0, WIDTH_M, 50)
+        ys = np.linspace(0.0, LENGTH_M, 80)
+        zx, zy = np.zeros_like(xs), np.zeros_like(ys)
+        end_v = cam.project(
+            np.array([[WIDTH_M / 2, 0.0, 0.0], [WIDTH_M / 2, LENGTH_M, 0.0]])
+        )[:, 1]
+        far_y = 0.0 if end_v[0] < end_v[1] else LENGTH_M
+        self.far = line(np.stack([xs, np.full_like(xs, far_y), zx], 1), 0)
+        self.net = line(np.stack([xs, np.full_like(xs, NET_Y), zx], 1), 0)
+        self.side_a = line(np.stack([zy, ys, zy], 1), 1)
+        self.side_b = line(np.stack([np.full_like(ys, WIDTH_M), ys, zy], 1), 1)
+
+    def inside(self, u: float, v: float) -> bool:
+        """Between our side walls (OUTLINE_PX wider) and not above the far
+        wall's foot."""
+        far = self.far
+        if far[0, 0] <= u <= far[-1, 0] and v < np.interp(u, far[:, 0], far[:, 1]):
+            return False
+        a = np.interp(v, self.side_a[:, 1], self.side_a[:, 0])
+        b = np.interp(v, self.side_b[:, 1], self.side_b[:, 0])
+        return min(a, b) - OUTLINE_PX <= u <= max(a, b) + OUTLINE_PX
+
+    def near_half(self, u: float, v: float) -> bool:
+        """Inside, and below the net's foot."""
+        return self.inside(u, v) and v > np.interp(u, self.net[:, 0], self.net[:, 1])
+
+
+@dataclass
+class Play:
+    """What the later stages know about the stretch."""
+
+    stretches: list[tuple[float, float]]  # in play (the in-play model), seconds
+    players: dict[int, list[Player]]  # video frame -> our players
+    poses: Poses
+
+    @classmethod
+    def load(
+        cls,
+        positions: Path,
+        poses: Path,
+        model: Path,
+        cut_file: Path | None = None,
+    ) -> Play:
+        """From `padelcam players --positions`, `padelcam poses`, the
+        in-play model and `padelcam cuts`."""
+        p = Poses.load(poses)
+        log_odds = rallies.in_play_log_odds(
+            p, rallies.Model.load(model), cuts.load(cut_file)
+        )
+        return cls(rallies.segments(p.t, log_odds), load_positions(positions), p)
+
+
+def box_gap(x: float, y: float, box) -> float:
+    """How far the point is outside the box, across plus up or down, in
+    box heights (0 inside)."""
+    x1, y1, x2, y2 = box
+    h = max(y2 - y1, 1.0)
+    return (max(0.0, x1 - x, x - x2) + max(0.0, y1 - y, y - y2)) / h
+
+
+class Rules:
+    """The three rules on one stretch (see the module text)."""
+
+    def __init__(
+        self,
+        play: Play,
+        cam: Camera,
+        times: list[float],
+        frame_of: list[int],
+        people: dict[int, list[Box]],
+        size: tuple[int, int],
+    ):
+        self.play, self.times, self.frame_of, self.people = (
+            play,
+            times,
+            frame_of,
+            people,
+        )
+        self.picture = Picture(cam)
+        self.size = size
+        self.rallies = [(a, b) for a, b in play.stretches if b - a >= MIN_RALLY_S]
+
+    def __call__(self, t: Tracklet) -> bool:
+        """True if the tracklet is not our ball."""
+        return self.weak(t) or self.pause(t) or self.feet(t)
+
+    def _outside(self, t: Tracklet) -> float:
+        return float(np.mean([not self.picture.inside(x, y) for x, y in t.xy]))
+
+    def wrist(self, i: int, x: float, y: float) -> float:
+        """Box heights from the point to the nearest wrist of our players, in
+        pose samples within POSE_NEAR_S of tracker frame i (9 if none)."""
+        P, t = self.play.poses, self.times[i]
+        j = int(np.searchsorted(P.t, t))
+        best = 9.0
+        for k in range(max(j - 2, 0), min(j + 2, len(P.t))):
+            if abs(P.t[k] - t) > POSE_NEAR_S:
+                continue
+            for p in range(P.B.shape[1]):
+                b = P.B[k, p]
+                if np.isnan(b).any():
+                    continue
+                h = max(b[3] - b[1], 1.0)
+                for kp in WRISTS:
+                    kx, ky, c = P.K[k, p, kp]
+                    if c > WRIST_CONF:
+                        best = min(best, float(np.hypot(kx - x, ky - y) / h))
+        return best
+
+    def weak(self, t: Tracklet) -> bool:
+        """Rule 1."""
+        if self._outside(t) < 0.5:
+            return False
+        if not (t.extent < WEAK_EXTENT_PX and float(np.mean(t.peak)) < WEAK_PEAK):
+            return False
+        ends = ((t.frames[0], *t.xy[0]), (t.frames[-1], *t.xy[-1]))
+        return min(self.wrist(*e) for e in ends) > WRIST_REACH
+
+    def feet(self, t: Tracklet) -> bool:
+        """Rule 2."""
+        if len(t.frames) < FEET_MIN_POINTS:
+            return False
+        rel: dict[int, list[float]] = {}
+        for i, (x, y) in zip(t.frames, t.xy, strict=True):
+            for pid, x1, y1, x2, y2 in self.people.get(self.frame_of[i], []):
+                w, h = x2 - x1, y2 - y1
+                if h <= 0:
+                    continue
+                ry = (y - y1) / h
+                if (
+                    x1 - FEET_SIDE * w <= x <= x2 + FEET_SIDE * w
+                    and FEET_BAND <= ry <= FEET_BELOW
+                ):
+                    rel.setdefault(pid, []).append(ry)
+                    break
+        if not rel:
+            return False
+        rys = max(rel.values(), key=len)
+        return (
+            len(rys) >= FEET_SHARE * len(t.frames) and max(rys) - min(rys) < FEET_SPREAD
+        )
+
+    def _in_pause(self, time: float) -> bool:
+        m = PAUSE_MARGIN_S
+        return not any(a - m <= time <= b + m for a, b in self.rallies)
+
+    def _at_edge(self, x: float, y: float) -> bool:
+        w, h = self.size
+        return (
+            y <= EDGE * h or y >= (1 - EDGE) * h or x <= EDGE * w or x >= (1 - EDGE) * w
+        )
+
+    def _anchored(self, i: int, x: float, y: float) -> bool:
+        players = self.play.players.get(self.frame_of[i], [])
+        return any(box_gap(x, y, p.box) <= PAUSE_REACH for p in players)
+
+    def pause(self, t: Tracklet) -> bool:
+        """Rule 3."""
+        if np.mean([self._in_pause(self.times[i]) for i in t.frames]) < 0.5:
+            return False
+        if self._outside(t) < 0.5:
+            return False
+        if self._at_edge(*t.xy[0]) and any(
+            self.picture.near_half(x, y) for x, y in t.xy
+        ):
+            return False  # out of the blind zone
+        ends = ((t.frames[0], *t.xy[0]), (t.frames[-1], *t.xy[-1]))
+        return not any(self._anchored(*e) for e in ends)
+
+
+def rejector(
+    header: dict,
+    rows: list,
+    court: Path | None = None,
+    tracks: Path | None = None,
+    play: Play | None = None,
+) -> Callable[[Tracklet], bool] | None:
+    """The final track's `reject` for padelcam.ball.track.ball_track, from
+    `padelcam ball` output (header, rows): padelcam.ball.reject's tests,
+    then, with `play`, the rules here (they need the court and the
+    tracks)."""
+    fps = header["fps"]
+    frames = [r[0] for r in rows]
+    base = court_rejector(fps, court, tracks, frames)
+    if play is None:
+        return base
+    if court is None or tracks is None:
+        raise ValueError("the in-play rules need the court calibration and the tracks")
+    rules = Rules(
+        play,
+        Camera.from_court(config.load(court)),
+        [r[1] for r in rows],
+        frames,
+        load_boxes(tracks),
+        tuple(header["frame_size"]),
+    )
+    return lambda t: base(t) or rules(t)

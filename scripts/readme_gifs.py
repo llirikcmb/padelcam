@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 from padelcam import booking, config, epic, reel, video
+from padelcam.ball.foreign import Play
 
 ROOT = Path(__file__).resolve().parents[1]
 STEM = "match_a_1500"
@@ -31,6 +32,7 @@ GIF_FILTER = (
 
 def main() -> None:
     d = ROOT / "data"
+    settings = config.load_settings(ROOT / "configs/settings.json")
     b = booking.load(
         d / f"rallies/{STEM}.csv",
         d / f"rallies/{STEM}_hits.csv",
@@ -40,8 +42,13 @@ def main() -> None:
         d / f"tracks/{STEM}.jsonl",
         d / f"cuts/{STEM}.json",
         sound=None,
+        play=Play.load(
+            d / f"positions/{STEM}.jsonl",
+            d / f"poses/{STEM}.npz",
+            ROOT / settings.rallies.model,
+            d / f"cuts/{STEM}.json",
+        ),
     )
-    settings = config.load_settings(ROOT / "configs/settings.json")
     painter = reel.Painter(b, data_view=True, pose_weights=settings.hits.pose_weights)
     rallies = {r.number: r for r in b.rallies}
     OUT.mkdir(parents=True, exist_ok=True)

@@ -188,6 +188,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--tracks", type=Path, required=True, help="`padelcam track` output")
     p.add_argument("--cuts", type=Path, metavar="JSON", help="`padelcam cuts` output")
     p.add_argument(
+        "--poses",
+        type=Path,
+        help="`padelcam poses` output: drop more balls of other courts",
+    )
+    p.add_argument(
         "--video", type=Path, help="the recording (default: the ball file's)"
     )
     p.add_argument("--audio", type=Path, help="its sound, if not in the video file")
@@ -237,6 +242,15 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="`padelcam track` output: drop balls carried by a player",
     )
+    p.add_argument(
+        "--positions",
+        type=Path,
+        help="`padelcam players --positions` output; with --poses, --court and "
+        "--tracks: drop more balls of other courts (padelcam.ball.foreign)",
+    )
+    p.add_argument("--poses", type=Path, help="`padelcam poses` output")
+    p.add_argument("--cuts", type=Path, metavar="JSON", help="`padelcam cuts` output")
+    _settings(p)
 
     p = command("hits-train", _hits_train, "train the hit scorer on hand-labelled hits")
     p.add_argument(
@@ -737,6 +751,7 @@ def _report(args) -> int:
         args.cuts,
         args.video,
         args.audio,
+        play=_play(args.positions, args.poses, args.cuts, settings),
     )
     data = report.write(b, args.out)
     print(
@@ -761,6 +776,15 @@ def _report(args) -> int:
         )
         print(f"  -> {out} ({s:.0f} s)")
     return 0
+
+
+def _play(positions, poses, cut_file, settings):
+    """padelcam.ball.foreign.Play, if the poses are given."""
+    if poses is None:
+        return None
+    from padelcam.ball.foreign import Play
+
+    return Play.load(positions, poses, Path(settings.rallies.model), cut_file)
 
 
 # --- training and measuring
@@ -813,13 +837,20 @@ def _ball_train(args) -> int:
 def _ball_eval(args) -> int:
     from padelcam.ball.detect import read_candidates
     from padelcam.ball.evaluate import RADIUS_PX, load_labels, score
-    from padelcam.ball.reject import rejector
+    from padelcam.ball.foreign import rejector
     from padelcam.ball.track import ball_track
 
+    if (args.positions is None) != (args.poses is None):
+        return _fail("--positions and --poses go together")
+    if args.poses and not (args.court and args.tracks):
+        return _fail("--poses needs --court and --tracks")
     header, rows = read_candidates(args.ball)
     labels = load_labels(args.labels)
     frames = [r[0] for r in rows]
-    reject = rejector(header["fps"], args.court, args.tracks, frames)
+    play = _play(
+        args.positions, args.poses, args.cuts, config.load_settings(args.settings)
+    )
+    reject = rejector(header, rows, args.court, args.tracks, play)
     track = ball_track([r[2] for r in rows], header["fps"], reject)
     variants = {
         "detector (top peak)": {
@@ -838,6 +869,7 @@ def _ball_eval(args) -> int:
         f"{args.ball} vs {args.labels}, within {RADIUS_PX:.0f} px"
         + (", balls of other courts dropped" if args.court else "")
         + (", carried balls dropped" if args.tracks else "")
+        + (", in-play rules" if play else "")
         + ":"
     )
     for name, pts in variants.items():

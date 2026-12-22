@@ -103,7 +103,7 @@ report: ## stage 8, report.html and .json, the condensed match and the highlight
 	uv run padelcam report data/rallies/$(MATCH)_$(START).csv --hits data/rallies/$(MATCH)_$(START)_hits.csv \
 	  --positions data/positions/$(MATCH)_$(START).jsonl --ball data/ball/$(MATCH)_$(START).jsonl \
 	  --court configs/court_$(MATCH).json --tracks data/tracks/$(MATCH)_$(START).jsonl \
-	  --cuts data/cuts/$(MATCH)_$(START).json $(AUDIO_$(MATCH)) \
+	  --cuts data/cuts/$(MATCH)_$(START).json --poses data/poses/$(MATCH)_$(START).npz $(AUDIO_$(MATCH)) \
 	  --out data/report/$(MATCH)_$(START) $(REPORT_ARGS)
 
 test: ## run the test suite
