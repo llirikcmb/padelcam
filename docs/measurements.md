@@ -366,6 +366,15 @@ the in-play rules):
   moves. The
   test was first tried off all sides of our floor: it threw out our
   ball off the side walls of the near half, so only the far wall.
+- Tried and not used: the pause rule on the final rallies (stage 7's
+  rallies.csv, serve to end) in place of the in-play stretches widened
+  by 1 s. A and C do not change, C2 50:00 false 9.0 % to 8.7 %; on D our
+  ball is lost in 13 frames (found 87.4 % to 84.3 %), and false does not
+  drop. The tracker joins a far server's bounces before the serve to
+  the serve itself, so most of that tracklet lies before the rally
+  starts; and where stage 7 misses a rally or starts it late, the ball
+  of that rally falls in a pause. Half a second either side of each
+  rally: D 86.7 % found, 9.5 % false.
 - Fine-tuning on one venue does not carry to another: A-only weights
   found 67 % on C. One more labelled window from C's venue (C2, a
   different match on the next court) brought C to 84 %.
