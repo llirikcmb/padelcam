@@ -218,13 +218,14 @@ def faint_and_near(cam: Camera, tr: Tracklet) -> bool:
     return bool(np.median(cam.reach(np.asarray(tr.xy), CEILING_M)) < NEAR_M)
 
 
-def ghost(cam: Camera, tr: Tracklet) -> bool:
+def ghost(cam: Camera, tr: Tracklet, near_px: float = NEAR_PX) -> bool:
     """True if the tracklet is see-through where our ball would be near
-    and large: a reflection in the glass, not a ball."""
+    and large (at least near_px wide): a reflection in the glass, not a
+    ball."""
     c = np.asarray(tr.contrast, float)
     known = ~np.isnan(c)
     if known.sum() < 3:
         return False
     xy = np.asarray(tr.xy)[known]
     least = cam.f * BALL_M / np.maximum(cam.reach(xy, CEILING_M), 1e-3)
-    return bool(np.median(least) >= NEAR_PX and np.median(c[known]) < SOLID_CONTRAST)
+    return bool(np.median(least) >= near_px and np.median(c[known]) < SOLID_CONTRAST)

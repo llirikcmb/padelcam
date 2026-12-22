@@ -99,3 +99,54 @@ def test_a_ball_out_of_the_blind_zone_is_kept():
     assert not rules(stretches=[(5.5, 9.0)]).pause(lob)
     lob.xy[0] = (lob.xy[0][0], 300.0)  # not from the top edge: no link seen
     assert rules(stretches=[(5.5, 9.0)]).pause(lob)
+
+
+def test_a_see_through_ball_at_mid_range_is_a_reflection():
+    from tests.test_flight import thrown
+
+    mid = thrown(CAM, (5.0, 12.0, 1.0), (0.0, -1.0, 1.0), n=8)  # ours ~4 px wide
+    mid.contrast = [50.0] * 8
+    assert rules().see_through(mid)
+    mid.contrast = [150.0] * 8
+    assert not rules().see_through(mid)
+    far = thrown(CAM, (5.0, 4.0, 1.0), (0.0, 1.0, 1.0), n=8)  # under 3 px: not told
+    far.contrast = [50.0] * 8
+    assert not rules().see_through(far)
+
+
+def bounced(x, y, start=0, n=11):
+    """Down to (x, y) in the picture and back up, 3 px a frame, drifting right."""
+    mid = n // 2
+    return track([(x + 2 * k, y - 3 * abs(k - mid)) for k in range(n)], start)
+
+
+def test_a_bounce_beyond_the_far_wall_is_another_courts_ball():
+    behind = at(4.0, -4.0)
+    assert rules().bounce(bounced(*behind))
+    assert not rules().bounce(bounced(*at(4.0, 4.0)))  # on our floor
+    top = bounced(*behind)
+    top.xy = [(x, 2 * behind[1] - y) for x, y in top.xy]  # the top of an arc
+    assert not rules().bounce(top)
+    jumped = bounced(*behind)
+    jumped.xy[6] = (jumped.xy[6][0] + 40.0, jumped.xy[6][1])  # a step off the path
+    assert not rules().bounce(jumped)
+    x, y = behind
+    ours = {
+        k: [Player("P1", (x - 20, y - 60, x + 20, y + 40), False)] for k in range(11)
+    }
+    assert not rules(players=ours).bounce(bounced(*behind))  # our far player's racket
+
+
+def test_a_bounce_cut_in_two_by_the_tracker_is_still_a_bounce():
+    whole = bounced(*at(4.0, -4.0), start=10)
+    falls = track(whole.xy[:6], start=10)
+    rises = track(whole.xy[7:], start=17)  # the frame after the turn missing
+    rises.id = 1
+    r = rules()
+    assert not r.bounce(falls) and not r.bounce(rises)  # each alone: no turn
+    r = Rules(r.play, CAM, r.times, r.frame_of, {}, r.size, [falls, rises])
+    assert r.bounce(falls) and r.bounce(rises)
+    late = track(whole.xy[7:], start=30)  # 0.8 s later: not one path
+    late.id = 1
+    r = Rules(r.play, CAM, r.times, r.frame_of, {}, r.size, [falls, late])
+    assert not r.bounce(falls)

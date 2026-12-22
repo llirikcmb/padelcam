@@ -237,11 +237,14 @@ in-play rules); gaps up to 0.3 s are filled along the fitted flight.
 | the same, no teleports to faint tracklets | 86.6 / 4.1 | 83.9 / 3.8 | 88.3 / 16.4 |
 | the same, network compiled, players at 15 fps (see Speed) | 86.4 / 3.9 | 83.9 / 4.3 | 87.9 / 16.4 |
 | the same, D 20:45.2 relabelled (the next court's ball) | 86.4 / 3.9 | 83.9 / 4.3 | 87.8 / 16.7 |
-| the same, in-play rules (default) | **86.2 / 3.7** | **83.7 / 3.8** | **87.4 / 11.6** |
+| the same, in-play rules | 86.2 / 3.7 | 83.7 / 3.8 | 87.4 / 11.6 |
+| the same, D 20:06.0 relabelled (our ball, dropped from a hand) | 86.2 / 3.7 | 83.7 / 3.8 | 87.4 / 11.4 |
+| the same, reflections caught down to 3 px | 86.2 / 3.7 | 83.7 / 3.8 | 87.4 / 10.3 |
+| the same, bounces beyond the far wall (default) | **86.2 / 3.7** | **83.7 / 3.8** | **87.4 / 9.7** |
 
 The brief asks for 80 % found and under 5 % false on A and C: met. D is
 the fresh match (a third venue, nothing trained on it). It finds the
-ball as well, but 12 % of what it reports is not our ball (17 % before
+ball as well, but 10 % of what it reports is not our ball (17 % before
 the in-play rules):
 
 - D films through glass. The detector sees, in that glass, the court
@@ -326,6 +329,43 @@ the in-play rules):
   point). The rules need the poses, so the hit candidates, found while
   the poses are made, do without them; the report's track takes 0.5 s
   longer.
+- Reflections further off (2026-12-22), from the review of what D still
+  reports: after a ball into the net at D 20:13 the track followed a
+  reflection of the court behind the camera across our near half. The
+  reflection test asked only where our ball would be at least 5 px wide;
+  there it was 3.8 px, and the blob stood out from the frames around it
+  by 52 grey levels where our ball does by 100 to 170. On A, C and C2
+  50:00 no tracklet of the final track where our ball would be 3 to 5 px
+  wide stands out by less than 100, true or false (under 3 px our ball
+  on C does, down to 60); so the final track now applies the test down to
+  3 px. Nothing changes on A, C and C2 50:00; on D 5 false frames go,
+  nothing found is lost. What D still reports wrongly (49 frames before
+  this): 30 the next court's ball outside our court (19 in or just after
+  a rally, too strong for the small-and-faint rule and too short for the
+  flight test; 14 by our far players at the back glass, where the
+  player test lets it through), 8 our ball in a hand (labelled carried),
+  5 another object while our ball is seen, the rest shoes, a blob on the
+  floor, a ball on the court to the left passing over the scoreboard.
+- Bounces beyond the far wall (2026-12-22). Watching the next court's
+  balls behind the far glass, they often hit the floor there and bounce
+  up: in the picture the ball comes down, turns at its lowest point and
+  goes up again, and that turn lies above the foot of our far wall,
+  where our ball never meets the floor. Such a tracklet goes whole,
+  before the bounce and after, unless one of our players' boxes is at
+  the turn (our far players' overheads turn there too). The turn needs
+  3 points down and 3 up, at least 25 px/s each way, no step faster
+  than 500 px/s around it (on C2 50:00 a tracklet of our ball took in
+  one point of another, 68 px off, and turned there), and 15 px or more
+  above the wall's foot. Found on C2 50:00 11 times, on D 10; each was
+  watched: another court's ball. Nothing changes on A and C; C2 50:00 false 10.1 % to
+  9.0 %, D 10.3 % to 9.7 %, nothing found lost. The tracker often cuts
+  the path at the turn (one tracklet ends falling, the next starts
+  rising within 0.16 s); taken as one path, as the eye sees it, that
+  finds 2 more on C2 50:00 and 2 on D (one a ball met by a racket over
+  there, not the floor). They are not in the labelled frames: no score
+  moves. The
+  test was first tried off all sides of our floor: it threw out our
+  ball off the side walls of the near half, so only the far wall.
 - Fine-tuning on one venue does not carry to another: A-only weights
   found 67 % on C. One more labelled window from C's venue (C2, a
   different match on the next court) brought C to 84 %.

@@ -60,7 +60,7 @@ match at a new venue, nothing tuned on it.
 
 | check | A, C and C2 | D (fresh match) | brief's target |
 |---|---|---|---|
-| ball found / false | 84-86 % / 4 % | 87 % / 12 % | ≥ 80 % / < 5 % |
+| ball found / false | 84-86 % / 4 % | 87 % / 10 % | ≥ 80 % / < 5 % |
 | shots recall / precision | 88 % / 88 % | 91 % / 78 % | ≥ 85 % / ≥ 85 % |
 | rallies found / labelled | 103 / 102 | 20 / 18 | within 1 per 10 min |
 | rally start / end within 2.5 s | 99 % / 87 % | 100 % / 94 % | |
