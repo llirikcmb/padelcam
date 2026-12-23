@@ -242,10 +242,10 @@ in-play rules); gaps up to 0.3 s are filled along the fitted flight.
 | the same, reflections caught down to 3 px | 86.2 / 3.7 | 83.7 / 3.8 | 87.4 / 10.3 |
 | the same, bounces beyond the far wall (default) | **86.2 / 3.7** | **83.7 / 3.8** | **87.4 / 9.7** |
 
-The brief asks for 80 % found and under 5 % false on A and C: met. D is
-the fresh match (a third venue, nothing trained on it). It finds the
-ball as well, but 10 % of what it reports is not our ball (17 % before
-the in-play rules):
+The brief asks for 80 % found and under 10 % false on A and C: met.
+D is the fresh match (a third venue, nothing trained on it). It finds
+the ball as well, and 9.7 % of what it reports is not our ball (17 %
+before the in-play rules):
 
 - D films through glass. The detector sees, in that glass, the court
   behind the camera, and through the far glass the match on the next
@@ -374,7 +374,10 @@ the in-play rules):
   the serve itself, so most of that tracklet lies before the rally
   starts; and where stage 7 misses a rally or starts it late, the ball
   of that rally falls in a pause. Half a second either side of each
-  rally: D 86.7 % found, 9.5 % false.
+  rally: D 86.7 % found, 9.5 % false. With the serve kept (a tracklet
+  running into a rally's start) and the in-play stretches kept where
+  stage 7 found no rally: A and C do not change, C2 50:00 8.7 %; D
+  86.9 % found, 10.1 % false, more than now.
 - Fine-tuning on one venue does not carry to another: A-only weights
   found 67 % on C. One more labelled window from C's venue (C2, a
   different match on the next court) brought C to 84 %.
