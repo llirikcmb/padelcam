@@ -14,6 +14,10 @@ demo: ## every stage on 5 minutes of match A (25:00-30:00); report and videos in
 	$(MAKE) stages MATCH=match_a START=1500 DURATION=300
 	$(MAKE) report MATCH=match_a START=1500 DURATION=300
 
+analyse: ## every stage and the report on the whole of data/samples/$(MATCH).mp4 (calibrate and fit first); results in data/report/$(MATCH)_0/
+	$(MAKE) stages MATCH=$(MATCH) START=0 DURATION=
+	$(MAKE) report MATCH=$(MATCH) START=0 DURATION=
+
 stages: ## every analysis stage on $(MATCH) from START for DURATION seconds (hit candidates and poses side by side)
 	$(MAKE) scan players
 	$(MAKE) -j2 hit-candidates poses
@@ -49,22 +53,22 @@ scan: ## stages 1-3 in one pass over the video: people, ball candidates, edit cu
 	@mkdir -p data/tracks data/ball data/cuts data/cal
 	uv run padelcam scan data/samples/$(MATCH).mp4 --tracks data/tracks/$(MATCH)_$(START).jsonl \
 	  --ball data/ball/$(MATCH)_$(START).jsonl --cuts data/cuts/$(MATCH)_$(START).json \
-	  --start $(START) --duration $(DURATION) --plate data/cal/$(MATCH)_plate.png
+	  --start $(START) $(if $(DURATION),--duration $(DURATION)) --plate data/cal/$(MATCH)_plate.png
 
 track: ## stage 1, people, on data/samples/$(MATCH).mp4 from START for DURATION seconds (GPU)
 	@mkdir -p data/tracks data/cal
 	uv run padelcam track data/samples/$(MATCH).mp4 --out data/tracks/$(MATCH)_$(START).jsonl \
-	  --start $(START) --duration $(DURATION) --plate data/cal/$(MATCH)_plate.png
+	  --start $(START) $(if $(DURATION),--duration $(DURATION)) --plate data/cal/$(MATCH)_plate.png
 
 ball: ## stage 2, ball candidates, on data/samples/$(MATCH).mp4 from START for DURATION seconds (GPU)
 	@mkdir -p data/ball
 	uv run padelcam ball data/samples/$(MATCH).mp4 --out data/ball/$(MATCH)_$(START).jsonl \
-	  --start $(START) --duration $(DURATION)
+	  --start $(START) $(if $(DURATION),--duration $(DURATION))
 
 cuts: ## stage 3, edit cuts (jumps in time) in that stretch
 	@mkdir -p data/cuts
 	uv run padelcam cuts data/samples/$(MATCH).mp4 --out data/cuts/$(MATCH)_$(START).json \
-	  --start $(START) --duration $(DURATION)
+	  --start $(START) $(if $(DURATION),--duration $(DURATION))
 
 players: ## stage 4, players, positions and the debug video for that stretch
 	uv run padelcam players data/tracks/$(MATCH)_$(START).jsonl --court configs/court_$(MATCH).json \
@@ -112,4 +116,4 @@ test: ## run the test suite
 lint: ## ruff check and format check
 	uv run ruff check . && uv run ruff format --check .
 
-.PHONY: help setup demo stages scan samples models probe calibrate fit drift track ball cuts players hit-candidates hits poses rallies report test lint
+.PHONY: help setup demo analyse stages scan samples models probe calibrate fit drift track ball cuts players hit-candidates hits poses rallies report test lint

@@ -20,6 +20,8 @@ once and the three stages work on it side by side, each in a thread of
 its own, writing the same files they write alone. `make stages` runs
 `scan`, `players`, then `hit-candidates` and `poses` side by side, then
 `rallies`: 5 minutes of match A in about 285 s on a laptop RTX 3050.
+`make analyse MATCH=<name>` runs them and the report on the whole of
+`data/samples/<name>.mp4` (START 0, no DURATION).
 
 ## Court calibration
 

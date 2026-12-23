@@ -7,12 +7,16 @@ time and a highlights reel. A worked case in sports video analytics: a
 club's brief ([docs/requirements.md](docs/requirements.md)), solved and
 measured against it.
 
+It is built and measured on public YouTube recordings of padel matches,
+each filmed by one fixed club camera and named by a letter: A, C and C2
+(the court next to C's, at the same club) to build and train on, D, at a
+club it never saw, for the final check.
+
 ![Highlights in the data view](docs/media/serious.gif)
 
 *A highlight as the program sees it: the court rendered from the
 camera calibration, the players as their pose skeletons, the ball's
-trail, the return counter and a minimap. No frame of the recording is in
-it; the same reel over the video is what a club would get.*
+trail, the return counter and a minimap.*
 
 Work in progress: processing speed is next.
 
@@ -114,6 +118,17 @@ hits.csv           shots: time, player, side of the net, ball position, rally
 `highlights_epic.mp4`; `--data-view` the same reel on the rendered
 court, both together `highlights_epic_data.mp4`.
 
+On your own recording, filmed from one fixed camera behind the court:
+
+```bash
+cp my_match.mp4 data/samples/my_match.mp4
+make calibrate fit MATCH=my_match   # click court points on a still, then fit them to the lines
+make analyse MATCH=my_match         # every stage and the report on the whole recording
+```
+
+The results land in `data/report/my_match_0/`, the same files as above.
+The recording's own sound is used if it has any.
+
 The same, stage by stage:
 
 ```bash
@@ -125,8 +140,8 @@ make hit-candidates poses rallies MATCH=match_a START=1500  # shots and rallies
 make report MATCH=match_a START=1500                                # report and videos
 ```
 
-The five matches are calibrated already (`configs/court_*.json`); a new
-camera takes `make calibrate` and `make fit`. Training the models from
+The downloaded matches are calibrated already (`configs/court_*.json`).
+Training the models from
 our labels: [docs/pipeline.md](docs/pipeline.md#training-and-measuring).
 `make help` lists every target.
 
