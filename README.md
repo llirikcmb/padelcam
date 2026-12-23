@@ -19,7 +19,6 @@ D (a club the program never saw, for the final check).
 camera calibration, the players as their pose skeletons, the ball's
 trail, the return counter and a minimap.*
 
-Work in progress: processing speed is next.
 
 ## What it finds
 
@@ -129,22 +128,6 @@ make analyse MATCH=my_match         # every stage and the report on the whole re
 
 The results land in `data/report/my_match_0/`, the same files as above.
 The recording's own sound is used if it has any.
-
-The same, stage by stage:
-
-```bash
-uv sync                          # install
-make samples                     # all six recordings (about 4.5 GB); scripts/get_samples.sh match_a for one
-make models                      # trained models, each checked against configs/models.sha256
-make scan players MATCH=match_a START=1500 DURATION=300   # players, ball, edit cuts in one pass
-make hit-candidates poses rallies MATCH=match_a START=1500  # shots and rallies
-make report MATCH=match_a START=1500                                # report and videos
-```
-
-The downloaded matches are calibrated already (`configs/court_*.json`).
-Training the models from
-our labels: [docs/pipeline.md](docs/pipeline.md#training-and-measuring).
-`make help` lists every target.
 
 ## Models
 
