@@ -8,9 +8,10 @@ club's brief ([docs/requirements.md](docs/requirements.md)), solved and
 measured against it.
 
 It is built and measured on public YouTube recordings of padel matches,
-each filmed by one fixed club camera and named by a letter: A, C and C2
-(the court next to C's, at the same club) to build and train on, D, at a
-club it never saw, for the final check.
+each filmed by one fixed club camera and named by a letter. The brief
+gives two, A to build on and C to accept on; we found more ourselves to
+train and test better: C2 (the court next to C's, at the same club) and
+D (a club the program never saw, for the final check).
 
 ![Highlights in the data view](docs/media/serious.gif)
 
@@ -133,7 +134,7 @@ The same, stage by stage:
 
 ```bash
 uv sync                          # install
-make samples                     # all five recordings (about 4 GB); scripts/get_samples.sh match_a for one
+make samples                     # all six recordings (about 4.5 GB); scripts/get_samples.sh match_a for one
 make models                      # trained models, each checked against configs/models.sha256
 make scan players MATCH=match_a START=1500 DURATION=300   # players, ball, edit cuts in one pass
 make hit-candidates poses rallies MATCH=match_a START=1500  # shots and rallies
@@ -155,6 +156,15 @@ our labels: [docs/pipeline.md](docs/pipeline.md#training-and-measuring).
 | shot scorer, in-play model | shots, rallies | our labels: A 20:00, 25:00 and 40:00, C 20:00, C2 30:00, 5 minutes each | ours |
 
 ## Footage and licences
+
+| match | what it is | used for |
+|---|---|---|
+| A | club replay camera, beginners, 54 min | given by the brief: building, tuning, training |
+| C | another club, glass walls, 28 min | given by the brief: acceptance |
+| B | professional exhibition behind reflecting glass, 57 min | ours: calibration, identity, reflections of the players |
+| C2 | the court next to C's, another match, 62 min | ours: labelled minutes to train the ball, shot and rally models for that club |
+| D | a third club, 34 min | ours: the final check, as C2 made C's club familiar; nothing tuned on it |
+| E | a fourth club, courts in play behind the far wall, 83 min | ours: tried for the ball detector, not used |
 
 - No video or frames are in this repository. `scripts/get_samples.sh`
   downloads public YouTube recordings for local use; their rights stay

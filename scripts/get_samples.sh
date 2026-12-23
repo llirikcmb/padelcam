@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 # Download the match recordings the pilot is built and measured on
-# into data/samples/. All three are public YouTube videos filmed from a fixed
+# into data/samples/. They are public YouTube videos filmed from a fixed
 # camera behind and above the court; they stay on this machine and are not
 # redistributed (see README, "Footage and licences").
 #
@@ -16,7 +16,7 @@
 #            training material for adapting to that venue, never measured on
 #   match_d  Explore Padel, "Intermediate LvL 3+ | New Partner | Full Match"
 #            a third venue, transparent walls, matches on the next courts,
-#            1080p25, 34 min; the fresh match C' for the final numbers
+#            1080p25, 34 min; the fresh match for the final numbers
 #   match_e  Padel Match Point, "Padel Match level 3 | Game Padel Center |
 #            full match", another club, camera further back from the glass,
 #            courts in play behind the far wall, 83 min; training material

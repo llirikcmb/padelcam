@@ -23,7 +23,7 @@ stages: ## every analysis stage on $(MATCH) from START for DURATION seconds (hit
 	$(MAKE) -j2 hit-candidates poses
 	$(MAKE) rallies
 
-samples: ## download the match recordings from YouTube into data/samples/ (about 4 GB)
+samples: ## download the match recordings from YouTube into data/samples/ (about 4.5 GB)
 	scripts/get_samples.sh
 
 models: ## download the trained models into models/ and check their checksums
