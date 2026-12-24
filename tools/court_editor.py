@@ -150,15 +150,7 @@ def draw_court(
         hom = court.Homography.fit(und)
     except ValueError:
         return
-    t = np.linspace(0, 1, 200)[:, None]
-    for a, b in court.LINES.values():
-        seg = np.array(a) + (np.array(b) - np.array(a)) * t
-        px = ln.distort(hom.to_pixels(seg))
-        px = px[~np.isnan(px).any(axis=1)].round().astype(np.int32)
-        if len(px) > 1:
-            cv2.polylines(
-                frame, [px.reshape(-1, 1, 2)], False, colour, width, cv2.LINE_AA
-            )
+    court.draw_lines(frame, hom, ln, colour, width)
 
 
 def save_problem(points: dict) -> str | None:

@@ -369,15 +369,7 @@ def draw(img: np.ndarray, res: FitResult) -> np.ndarray:
     """Clean plate with the fitted court lines and the samples, green when
     within 3 px of their line, red otherwise."""
     out = img.copy()
-    t = np.linspace(0, 1, 200)[:, None]
-    for a, b in court.LINES.values():
-        seg = np.array(a) + (np.array(b) - np.array(a)) * t
-        px = res.lens.distort(res.hom.to_pixels(seg))
-        px = px[np.isfinite(px).all(axis=1)].round().astype(np.int32)
-        if len(px) > 1:
-            cv2.polylines(
-                out, [px.reshape(-1, 1, 2)], False, (0, 255, 255), 1, cv2.LINE_AA
-            )
+    court.draw_lines(out, res.hom, res.lens, (0, 255, 255))
     r = residuals(res.samples, res.hom, res.lens)
     for (x, y), ri in zip(res.samples.xy, r):
         color = (0, 220, 0) if abs(ri) < 3 else (0, 0, 255)

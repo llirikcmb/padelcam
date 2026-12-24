@@ -8,8 +8,6 @@ import numpy as np
 
 from padelcam import court
 from padelcam import video as vid
-from padelcam.court import Homography
-from padelcam.lens import Lens
 from padelcam.players import Candidate
 
 _FONT = cv2.FONT_HERSHEY_SIMPLEX
@@ -21,17 +19,6 @@ PLAYER = {
     "P4": (200, 80, 255),
 }
 OTHER = (160, 160, 160)
-
-
-def draw_court(frame: np.ndarray, hom: Homography, lens: Lens) -> None:
-    """Draw the court lines through the lens onto the frame."""
-    t = np.linspace(0, 1, 120)[:, None]
-    for a, b in court.LINES.values():
-        seg = np.array(a) + (np.array(b) - np.array(a)) * t
-        px = lens.distort(hom.to_pixels(seg))
-        px = px[~np.isnan(px).any(axis=1)].round().astype(np.int32)
-        if len(px) > 1:
-            cv2.polylines(frame, [px.reshape(-1, 1, 2)], False, COURT, 1, cv2.LINE_AA)
 
 
 def draw_players(
@@ -118,7 +105,7 @@ def write_video(path, video, rows, assigned, geo, header) -> None:
         tracks, a = by_frame[fr.index]
         chosen = {c.track.id for c in a.values()}
         frame = fr.image
-        draw_court(frame, geo.hom, geo.lens)
+        court.draw_lines(frame, geo.hom, geo.lens, COURT)
         draw_players(frame, a, [t for t in tracks if t.id not in chosen])
         draw_minimap(frame, a)
         draw_hud(frame, f"{fr.t_s:7.2f}s  players {len(a)}  people {len(tracks)}")

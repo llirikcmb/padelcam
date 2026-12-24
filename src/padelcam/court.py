@@ -22,6 +22,8 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from padelcam.lens import Lens
+
 WIDTH_M = 10.0
 LENGTH_M = 20.0
 NET_Y = LENGTH_M / 2
@@ -157,6 +159,23 @@ def _apply(M: np.ndarray, xy: np.ndarray) -> np.ndarray:
     xy = np.asarray(xy, dtype=np.float64).reshape(-1, 2)
     pts = cv2.perspectiveTransform(xy.reshape(-1, 1, 2), M)
     return pts.reshape(-1, 2)
+
+
+def draw_lines(
+    img: np.ndarray, hom: Homography, lens: Lens, colour, width: int = 1
+) -> None:
+    """The court's lines through the homography and the lens onto `img`
+    (a raw frame): bent as the lens bends them, cut where the lens model
+    stops."""
+    t = np.linspace(0, 1, 200)[:, None]
+    for a, b in LINES.values():
+        seg = np.array(a) + (np.array(b) - np.array(a)) * t
+        px = lens.distort(hom.to_pixels(seg))
+        px = px[np.isfinite(px).all(axis=1)].round().astype(np.int32)
+        if len(px) > 1:
+            cv2.polylines(
+                img, [px.reshape(-1, 1, 2)], False, colour, width, cv2.LINE_AA
+            )
 
 
 def minimap(
