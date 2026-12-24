@@ -82,6 +82,8 @@ def _fit_court(args) -> int:
     rough = config.load(args.court)
     if args.plate and args.plate.exists():
         plate = cv2.imread(str(args.plate))
+        if plate is None:
+            return fail(f"cannot read {args.plate}")
     else:
         plate = calib.clean_plate(args.video, args.frames, args.start, args.end)
         if args.plate:

@@ -19,6 +19,7 @@ from pathlib import Path
 
 from padelcam.ball.events import END, Event
 from padelcam.ball.track import BallPoint
+from padelcam.ball.track import at as ball_at
 from padelcam.media.video import frames_at
 from padelcam.people.pose import WRISTS, crop
 
@@ -67,7 +68,9 @@ def candidates(
         later = [track[k] for k in seen[i + 1 :] if k <= e.k + gone]
         if later:
             first = seen[i + 1]
-            flight = [track[k] for k in seen[i + 1 :] if k < first + round(fps)]
+            flight = [
+                ball_at(track, k) for k in seen[i + 1 :] if k < first + round(fps)
+            ]
             if (
                 max(math.hypot(b.x - e.x, b.y - e.y) for b in flight)
                 > AWAY_H * frame_size[1]

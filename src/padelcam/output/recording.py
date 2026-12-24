@@ -51,7 +51,7 @@ class Placed:
     """A player in one frame: feet in court metres and the box (pixels)."""
 
     xy_m: tuple[float, float]
-    box: tuple[int, int, int, int]
+    box: tuple[float, float, float, float]
 
 
 @dataclass

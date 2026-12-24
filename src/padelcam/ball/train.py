@@ -60,7 +60,7 @@ def cache_frames(path: Path, start_s: float, end_s: float, step: int, out: Path)
     mm = np.lib.format.open_memmap(
         out / "frames.npy", mode="w+", dtype=np.uint8, shape=(n_max, H, W, 3)
     )
-    index = []
+    index: list[int] = []
     for fr in video.frames(path, step=step, start_s=start_s, end_s=end_s):
         small = cv2.resize(fr.image, (W, H), interpolation=cv2.INTER_AREA)
         mm[len(index)] = small[:, :, ::-1]

@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import csv
 import itertools
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -88,9 +89,9 @@ def assemble(
     chosen: list[HitCandidate],
     t: np.ndarray,
     log_odds: np.ndarray,
-    stops: list[float] = (),
-    cuts: list[float] = (),
-    catches: list[float] = (),
+    stops: Sequence[float] = (),
+    cuts: Sequence[float] = (),
+    catches: Sequence[float] = (),
 ) -> list[Rally]:
     """The rallies, from the hits and the in-play log-odds at times `t`:
     each stretch in play with the hits in it and up to LEAD_S before it,
@@ -157,8 +158,8 @@ def opens(hit: HitCandidate, t: np.ndarray, srv: np.ndarray, cuts=()) -> bool:
 def _dead_ball(
     hit: HitCandidate,
     rest: list[HitCandidate],
-    stops: list[float],
-    catches: list[float] = (),
+    stops: Sequence[float],
+    catches: Sequence[float] = (),
 ) -> tuple[float, str] | None:
     """Where the rally ends if the ball goes dead after `hit`, before the
     next hit (the first of `rest`): NET_EARLY_S before it stops at the net,
@@ -174,7 +175,7 @@ def _dead_ball(
 
 
 def _until_dead(
-    hits: list[HitCandidate], stops: list[float], catches: list[float] = ()
+    hits: list[HitCandidate], stops: Sequence[float], catches: Sequence[float] = ()
 ) -> tuple[list[HitCandidate], list[HitCandidate]]:
     """`hits` split after the first one the ball goes dead after (stops at
     the net or is caught): the hits of one rally, and those after it (a
@@ -190,7 +191,7 @@ def served(c: HitCandidate) -> bool:
     by `serve_reach` and `serve_rise`, which `padelcam hit-candidates`
     stores with the candidate's features."""
     f = c.features
-    if c.hitter.near:
+    if c.player().near:
         return f.get("serve_rise", -9.0) > SERVE_RISE
     return f.get("serve_reach", -9.0) > SERVE_REACH
 
@@ -204,10 +205,10 @@ def serves(c: HitCandidate, serve=served) -> bool:
 def lone_serves(
     found: list[Rally],
     chosen: list[HitCandidate],
-    stops: list[float] = (),
-    cuts: list[float] = (),
+    stops: Sequence[float] = (),
+    cuts: Sequence[float] = (),
     serve=served,
-    catches: list[float] = (),
+    catches: Sequence[float] = (),
 ) -> list[Rally]:
     """`found` and a rally of one serve (a fault) for each hit that no
     rally took, comes from the serve formation, is not just before or in
@@ -270,9 +271,9 @@ def find(
     chosen: list[HitCandidate],
     poses: Poses,
     model: Model,
-    stops: list[float] = (),
-    cuts: list[float] = (),
-    catches: list[float] = (),
+    stops: Sequence[float] = (),
+    cuts: Sequence[float] = (),
+    catches: Sequence[float] = (),
 ) -> list[Rally]:
     """The rallies, from the decoded hits, the players' poses, the in-play
     model, the net stops, the edit cuts and the catches (see the module
@@ -287,7 +288,7 @@ def find(
 
 
 def after_serve(
-    found: list[Rally], poses: Poses, cuts: list[float] = ()
+    found: list[Rally], poses: Poses, cuts: Sequence[float] = ()
 ) -> list[Rally]:
     """`found` from the first hit of each that `opens` a rally; a rally with
     none is dropped (balls passed about between points)."""

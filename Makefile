@@ -113,7 +113,7 @@ report: ## stage 8, report.html and .json, the condensed match and the highlight
 test: ## run the test suite
 	uv run pytest -q
 
-lint: ## ruff check and format check
-	uv run ruff check . && uv run ruff format --check .
+lint: ## ruff check, format check and mypy
+	uv run ruff check . && uv run ruff format --check . && uv run mypy
 
 .PHONY: help setup demo analyse stages scan samples models probe calibrate fit drift track ball cuts players hit-candidates hits poses rallies report test lint

@@ -96,8 +96,9 @@ def interpolate(a: list[Track], b: list[Track], w: float) -> list[Track]:
         u = after.get(t.id)
         if u is None:
             continue
-        box = tuple(
+        x1, y1, x2, y2 = (
             round((1 - w) * p + w * q) for p, q in zip(t.xyxy, u.xyxy, strict=True)
         )
+        box = (x1, y1, x2, y2)
         out.append(Track(t.id, t.label, (1 - w) * t.conf + w * u.conf, box))
     return out

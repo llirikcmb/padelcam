@@ -113,8 +113,8 @@ def _background(w: int, h: int, horizon: float) -> np.ndarray:
 def _turf_texture(img: np.ndarray, mask: np.ndarray, seed: int = 0) -> None:
     """A little grain on the turf so it does not look like flat paint."""
     rng = np.random.default_rng(seed)
-    noise = rng.normal(0.0, 5.0, img.shape[:2]).astype(np.float32)
-    noise = cv2.GaussianBlur(noise, (0, 0), 1.2)
+    grain = rng.normal(0.0, 5.0, img.shape[:2]).astype(np.float32)
+    noise = cv2.GaussianBlur(grain, (0, 0), 1.2)
     out = img.astype(np.float32) + noise[..., None] * (mask[..., None] > 0)
     img[:] = np.clip(out, 0, 255).astype(np.uint8)
 
@@ -184,8 +184,8 @@ def render(cfg: CourtConfig, size: tuple[int, int] | None = None) -> np.ndarray:
         MESH,
         0.08,
     )
-    for x in np.linspace(0, W, 5):  # glass panels' posts
-        _line(img, _edge(cam, (x, 0, 0), (x, 0, MESH_H_M)), FRAME, 3)
+    for post in np.linspace(0, W, 5):  # glass panels' posts
+        _line(img, _edge(cam, (post, 0, 0), (post, 0, MESH_H_M)), FRAME, 3)
     _line(img, _edge(cam, (0, 0, GLASS_H_M), (W, 0, GLASS_H_M)), FRAME, 3)
     _line(img, _edge(cam, (0, 0, MESH_H_M), (W, 0, MESH_H_M)), FRAME, 2)
 

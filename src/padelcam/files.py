@@ -122,7 +122,7 @@ def read_boxes(path: Path | str) -> dict[int, list[Box]]:
         for line in f:
             r = json.loads(line)
             out[r["frame"]] = [
-                (int(b[0]), *map(float, b[1:5]))
+                (int(b[0]), float(b[1]), float(b[2]), float(b[3]), float(b[4]))
                 for b in r["tracks"]
                 if b[6] == "person"
             ]
@@ -270,7 +270,10 @@ def read_hit_labels(
     """tools/hit_labeler.py output: the hit times, and (first hit, end,
     closed) of each rally; one the labels leave open ends a second after
     its last hit."""
-    hits_t, spans, first, last = [], [], None, None
+    hits_t: list[float] = []
+    spans: list[tuple[float, float, bool]] = []
+    first: float | None = None
+    last = 0.0  # the latest hit, read only once there is a first
     with open(path) as f:
         for r in csv.DictReader(f):
             t = float(r["t"])

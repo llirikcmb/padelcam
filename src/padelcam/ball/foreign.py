@@ -346,4 +346,6 @@ def rejector(
         tuple(header["frame_size"]),
         tracklets([r[2] for r in rows], fps),
     )
+    if base is None:  # never: there are the court and the tracks
+        return rules
     return lambda t: base(t) or rules(t)

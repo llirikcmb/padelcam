@@ -26,6 +26,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from padelcam.ball.track import BallPoint as Point
+from padelcam.ball.track import at, xy_at
 from padelcam.geometry.court import NET_Y
 
 # Event.kind, what found the event
@@ -98,7 +99,7 @@ def corners(track: list[Point | None], fps: float) -> list[int]:
         if n < 3:
             continue
         t = np.asarray(run, float)
-        p = np.array([(track[k].x, track[k].y) for k in run])
+        p = xy_at(track, run)
         best = [0] + [n] * (n - 1)  # pieces needed to reach point j
         prev = [-1] * n
         for j in range(1, n):
@@ -119,7 +120,7 @@ def corners(track: list[Point | None], fps: float) -> list[int]:
 def _side(track: list[Point | None], k: int, step: int, reach: int) -> list[int]:
     """Seen points next to k, going `step` (-1 back, 1 forward), at most SIDE_POINTS and
     `reach` frames."""
-    out = []
+    out: list[int] = []
     j = k + step
     while 0 <= j < len(track) and len(out) < SIDE_POINTS and abs(j - k) <= reach:
         p = track[j]
@@ -133,7 +134,7 @@ def _velocity(track: list[Point | None], ks: list[int]) -> tuple[float, float]:
     """The ball's velocity (px per frame) from a straight-line fit through the seen
     points ks."""
     t = np.asarray(ks, float)
-    p = np.array([(track[j].x, track[j].y) for j in ks])
+    p = xy_at(track, ks)
     v = np.polyfit(t, p, 1)[0]
     return float(v[0]), float(v[1])
 
@@ -146,7 +147,7 @@ def _seen(track: list[Point | None]) -> list[int]:
 def _line(track, ks):
     """Straight-line fit p(t) = a + b t over the seen points ks."""
     t = np.asarray(ks, float)
-    p = np.array([(track[j].x, track[j].y) for j in ks])
+    p = xy_at(track, ks)
     b, a = np.polyfit(t, p, 1)
     return a, b
 
@@ -163,16 +164,21 @@ def gaps(track: list[Point | None], fps: float) -> list[Event]:
             continue
         before = [] if k0 is None else sorted([k0, *_side(track, k0, -1, reach)])
         after = [] if k1 is None else sorted([k1, *_side(track, k1, 1, reach)])
-        both = k0 is not None and k1 is not None and k1 - k0 <= bridge
-        if both and len(before) >= 2 and len(after) >= 2:
+        if (
+            k0 is not None
+            and k1 is not None
+            and k1 - k0 <= bridge
+            and len(before) >= 2
+            and len(after) >= 2
+        ):
             ks = before + after
             t = np.asarray(ks, float)
-            p = np.array([(track[j].x, track[j].y) for j in ks])
+            p = xy_at(track, ks)
             if len(ks) >= 4 and _fits(t, p):
                 continue  # one arc through the gap: the ball was only hidden
             a0, b0 = _line(track, before)
             a1, b1 = _line(track, after)
-            ts = np.arange(k0, k1 + 1, dtype=float)
+            ts = np.arange(k0, k1 + 1, dtype=np.float64)
             d = np.linalg.norm(
                 (a0 + np.outer(ts, b0)) - (a1 + np.outer(ts, b1)), axis=1
             )
@@ -182,11 +188,11 @@ def gaps(track: list[Point | None], fps: float) -> list[Event]:
             out.append(Event(int(kt), float(x), float(y), vin, vout, GAP))
             continue
         if k0 is not None and len(before) >= 2:
-            p = track[k0]
-            out.append(Event(k0, p.x, p.y, _velocity(track, before), None, END))
+            q = at(track, k0)
+            out.append(Event(k0, q.x, q.y, _velocity(track, before), None, END))
         if k1 is not None and len(after) >= 2:
-            p = track[k1]
-            out.append(Event(k1, p.x, p.y, None, _velocity(track, after), START))
+            q = at(track, k1)
+            out.append(Event(k1, q.x, q.y, None, _velocity(track, after), START))
     return out
 
 
@@ -200,7 +206,7 @@ def events(track: list[Point | None], fps: float) -> list[Event]:
         after = _side(track, k, 1, reach)
         if len(before) < 2 or len(after) < 2:
             continue
-        p = track[k]
+        p = at(track, k)
         out.append(
             Event(
                 k,

@@ -10,6 +10,8 @@ names are kept so that the published weights load as they are.
 
 from __future__ import annotations
 
+from typing import cast
+
 import torch
 from torch import nn
 
@@ -94,7 +96,7 @@ class HRModule(nn.Module):
         )
         fuse = []
         for i in range(n):
-            row = []
+            row: list[nn.Module | None] = []  # None: a branch to itself
             for j in range(n):
                 if j > i:
                     row.append(
@@ -119,14 +121,16 @@ class HRModule(nn.Module):
                             mods.append(nn.ReLU(True))
                         steps.append(nn.Sequential(*mods))
                     row.append(nn.Sequential(*steps))
-            fuse.append(nn.ModuleList(row))
+            # torch takes None for a module; its type hints do not
+            fuse.append(nn.ModuleList(row))  # type: ignore[arg-type]
         self.fuse_layers = nn.ModuleList(fuse)
         self.relu = nn.ReLU(True)
 
     def forward(self, xs: list[torch.Tensor]) -> list[torch.Tensor]:
         xs = [b(x) for b, x in zip(self.branches, xs, strict=True)]
         out = []
-        for i, row in enumerate(self.fuse_layers):
+        for i, mods in enumerate(self.fuse_layers):
+            row = cast(nn.ModuleList, mods)
             y = xs[0] if i == 0 else row[0](xs[0])
             for j in range(1, len(xs)):
                 y = y + (xs[j] if i == j else row[j](xs[j]))
@@ -135,7 +139,7 @@ class HRModule(nn.Module):
 
 
 def _transition(pre: list[int], cur: tuple[int, ...]) -> nn.ModuleList:
-    layers = []
+    layers: list[nn.Module | None] = []  # None: the branch goes on as it is
     for i, c in enumerate(cur):
         if i < len(pre):
             layers.append(
@@ -157,7 +161,7 @@ def _transition(pre: list[int], cur: tuple[int, ...]) -> nn.ModuleList:
                     )
                 )
             layers.append(nn.Sequential(*steps))
-    return nn.ModuleList(layers)
+    return nn.ModuleList(layers)  # type: ignore[arg-type] # None, as above
 
 
 class WASB(nn.Module):

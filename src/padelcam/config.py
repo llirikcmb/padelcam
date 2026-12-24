@@ -16,6 +16,7 @@ import numpy as np
 from pydantic import BaseModel, Field, model_validator
 
 from padelcam.geometry import court, lens
+from padelcam.geometry.lens import Lens
 
 Point = tuple[float, float]
 
@@ -60,7 +61,7 @@ class CourtConfig(BaseModel):
                 raise ValueError(f"point {k} = ({x}, {y}) is outside the frame")
         return self
 
-    def lens_model(self) -> lens.Lens:
+    def lens_model(self) -> Lens:
         w, h = self.frame_size
         cx = w / 2 if self.lens.cx is None else self.lens.cx
         cy = h / 2 if self.lens.cy is None else self.lens.cy

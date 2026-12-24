@@ -117,17 +117,15 @@ def fit_path(cam: Camera, t: np.ndarray, uv: np.ndarray) -> tuple[np.ndarray, fl
         d = cam.R.T @ (Kinv @ np.r_[uv[i], 1.0])
         return d / np.linalg.norm(d)
 
-    best = None
+    fits = []
     span = max(t[-1], 1e-3)
     for d in DEPTHS_M:
         p0, p1 = C + ray(0) * d, C + ray(-1) * d
         s = least_squares(
             residuals, np.r_[p0, (p1 - p0) / span], jac=jac, method="lm", max_nfev=200
         )
-        rms = float(np.sqrt(np.mean(s.fun**2)))
-        if best is None or rms < best[0]:
-            best = (rms, s.x)
-    rms, x = best
+        fits.append((float(np.sqrt(np.mean(s.fun**2))), s.x))
+    rms, x = min(fits, key=lambda f: f[0])  # the first of equals, as before
     P = path(x)
     P[:, 2] *= -1
     return P, rms

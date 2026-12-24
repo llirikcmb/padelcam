@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import pickle
 import warnings
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -111,7 +112,7 @@ def window(a: np.ndarray, lo: int, hi: int) -> np.ndarray:
         return np.where(cnt > 0, (c[y] - c[x]) / np.maximum(cnt, 1), np.nan)
 
 
-def features(p: Poses, cuts: list[float] = ()) -> tuple[np.ndarray, list[str]]:
+def features(p: Poses, cuts: Sequence[float] = ()) -> tuple[np.ndarray, list[str]]:
     """(n, features) and their names: the signs pooled over the players
     and averaged over windows before and after each sample. No window or
     speed reaches across an edit cut."""
@@ -218,7 +219,9 @@ def segments(
     return [(start, end) for start, end in joined if end - start >= min_len]
 
 
-def in_play_log_odds(poses: Poses, model: Model, cuts: list[float] = ()) -> np.ndarray:
+def in_play_log_odds(
+    poses: Poses, model: Model, cuts: Sequence[float] = ()
+) -> np.ndarray:
     """The in-play model's log-odds at each pose sample."""
     if abs(model.step_s - poses.step_s) > 1e-6:
         raise ValueError(

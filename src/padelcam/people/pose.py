@@ -104,10 +104,10 @@ def sample(
     rows = read_positions(positions)
     times = np.array([t for _, t, _ in rows])
     grid = np.arange(times[0], times[-1], step_s) if len(rows) else np.zeros(0)
-    picks = np.clip(np.searchsorted(times, grid), 0, max(len(rows) - 1, 0))
+    after = np.clip(np.searchsorted(times, grid), 0, max(len(rows) - 1, 0))
     picks = [
         int(i - 1) if i > 0 and abs(times[i - 1] - g) <= abs(times[i] - g) else int(i)
-        for i, g in zip(picks, grid, strict=True)
+        for i, g in zip(after, grid, strict=True)
     ]
     n = len(picks)
     K = np.full((n, 4, 17, 3), np.nan, np.float32)

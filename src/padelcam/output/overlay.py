@@ -9,6 +9,7 @@ Pillow and the bundled Noto Sans (assets/fonts, SIL Open Font License).
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cache
 from importlib import resources
@@ -76,7 +77,8 @@ def text_image(
     f = font(size, bold)
     l, t, r, b = f.getbbox(text, stroke_width=stroke)
     pad = 2 * glow + 2
-    im = Image.new("RGBA", (r - l + 2 * pad, b - t + 2 * pad), (0, 0, 0, 0))
+    dims = (int(r - l) + 2 * pad, int(b - t) + 2 * pad)  # ints, typed as floats
+    im = Image.new("RGBA", dims, (0, 0, 0, 0))
     rgb = tuple(reversed(colour))
     if glow:
         halo = Image.new("RGBA", im.size, (0, 0, 0, 0))
@@ -282,7 +284,7 @@ def skeleton(img, kp: np.ndarray, scale: float, colour, min_conf: float = 0.3) -
 def minimap(
     img,
     players: dict[str, tuple[float, float]],
-    shots: list[tuple[str, tuple[float, float]]] = (),
+    shots: Sequence[tuple[str, tuple[float, float]]] = (),
 ) -> None:
     """A top-down court top right, under the counter, with the players and
     where this rally's shots were hit from (the near players stand in the

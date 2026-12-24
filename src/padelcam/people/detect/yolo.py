@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import torch
@@ -56,7 +57,8 @@ class YoloDetector:
         self.detect(np.zeros((h, w, 3), dtype=np.uint8))
 
     def detect(self, frame: np.ndarray) -> Detections:
-        result = self.model.predict(
+        # ultralytics' hints cover every way to call it: a list of Results here
+        results: Any = self.model.predict(
             frame,
             imgsz=self.cfg.imgsz,
             conf=self.cfg.conf,
@@ -64,8 +66,8 @@ class YoloDetector:
             device=self.device,
             quantize="fp16" if self.half else None,
             verbose=False,
-        )[0]
-        boxes = result.boxes
+        )
+        boxes = results[0].boxes
         return Detections(
             xyxy=boxes.xyxy.cpu().numpy().astype(np.float32),
             conf=boxes.conf.cpu().numpy().astype(np.float32),

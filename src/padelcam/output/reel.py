@@ -92,14 +92,17 @@ class Writer:
             str(self._tmp),
         ]
         self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+        if self._proc.stdin is None:  # never, with stdin=PIPE
+            raise RuntimeError("no pipe to ffmpeg")
+        self._stdin = self._proc.stdin
 
     def write(self, img: np.ndarray) -> None:
-        self._proc.stdin.write(np.ascontiguousarray(img).tobytes())
+        self._stdin.write(np.ascontiguousarray(img).tobytes())
         self.frames += 1
 
     def close(self, sound: np.ndarray | None) -> None:
         """Finish the picture and mux `sound` (mono at RATE) under it."""
-        self._proc.stdin.close()
+        self._stdin.close()
         if self._proc.wait() != 0:
             raise RuntimeError("ffmpeg failed writing the video")
         if sound is None:
@@ -166,7 +169,7 @@ class Painter:
 
     def base(self, image: np.ndarray) -> np.ndarray:
         """The picture to draw on: the frame at 720p, or the rendered court."""
-        if self.data_view:
+        if self.background is not None:  # the data view
             return self.background.copy()
         return cv2.resize(image, (OUT_W, OUT_H), interpolation=cv2.INTER_AREA)
 
@@ -194,7 +197,7 @@ class Painter:
         n = max(2, round(overlay.TRAIL_S * self.b.fps))
         pts = [self.b.ball.get(frame - k * self.b.step) for k in range(n, -1, -1)]
         # only the run up to now without a hole in it
-        run = []
+        run: list[tuple[float, float, bool]] = []
         for p in pts:
             run = [] if p is None else run + [p]
         overlay.ball_trail(img, run, self.view.scale)
@@ -227,12 +230,10 @@ class Painter:
             overlay.counter(img, rally.number, back, since)
             if minimap:
                 placed = self.b.positions.get(frame, {})
-                shots = [(h.player, self._where(h)) for h in done]
-                overlay.minimap(
-                    img,
-                    {k: p.xy_m for k, p in placed.items()},
-                    [s for s in shots if s[1] is not None],
-                )
+                shots = [
+                    (h.player, xy) for h in done if (xy := self._where(h)) is not None
+                ]
+                overlay.minimap(img, {k: p.xy_m for k, p in placed.items()}, shots)
         if calls:
             epic.draw(img, calls, t)
         return img

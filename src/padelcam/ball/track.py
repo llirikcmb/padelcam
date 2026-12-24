@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import bisect
 import itertools
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -122,7 +122,7 @@ def tracklets(
     done: list[Tracklet] = []
     nid = 0
     for i, cs in enumerate(cands):
-        still = []
+        still: list[Tracklet] = []
         for tr in alive:
             (done if i - tr.last > max_gap else still).append(tr)
         alive = still
@@ -296,19 +296,34 @@ def _teleports(
     near = round(ARRIVE_S * fps)
     slack = ARRIVE_PX * 25.0 / fps
     out = set()
-    prev = None  # (frame, tracklet, x, y) of the last chosen point
+    prev: tuple[int, int, float, float] | None = None  # frame, tracklet, x, y
+    # of the last chosen point
     for i, c in enumerate(picks):
         if c is None:
             continue
         t = tracks[c[0]]
         x, y = t.xy[c[1]]
         switch = prev is not None and prev[1] != c[0] and i - prev[0] <= near
-        if switch and t.weight < ARRIVE_W:
+        if switch and prev is not None and t.weight < ARRIVE_W:
             fast = np.hypot(x - prev[2], y - prev[3]) / (i - prev[0])
             if fast > ARRIVE_RATIO * _speed(t) + slack:
                 out.add(c[0])
         prev = (i, c[0], x, y)
     return out
+
+
+def at(track: Sequence[BallPoint | None], k: int) -> BallPoint:
+    """track[k], where the caller knows the ball is (a seen or filled
+    point it found before)."""
+    p = track[k]
+    if p is None:
+        raise ValueError(f"no ball at {k}")
+    return p
+
+
+def xy_at(track: Sequence[BallPoint | None], ks) -> np.ndarray:
+    """(n, 2) positions of the ball at the indices ks (see `at`)."""
+    return np.array([(at(track, k).x, at(track, k).y) for k in ks])
 
 
 def _fill(out: list[BallPoint | None], max_fill: int) -> None:
@@ -332,7 +347,7 @@ def _fill(out: list[BallPoint | None], max_fill: int) -> None:
         if min(len(left), len(right)) < FILL_MIN_SIDE:
             continue
         t = np.array(left[::-1] + right, float)
-        xy = np.array([(out[i].x, out[i].y) for i in t.astype(int)])
+        xy = xy_at(out, t.astype(int))
         coef = np.polyfit(t - a, xy, 2)  # (3, 2): x and y at once
         fit = np.stack([np.polyval(coef[:, d], t - a) for d in (0, 1)], axis=1)
         if np.sqrt(np.mean(np.sum((fit - xy) ** 2, axis=1))) > FILL_RMS_PX:

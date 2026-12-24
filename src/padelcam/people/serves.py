@@ -56,9 +56,10 @@ class Serve:
     rcv_frame: int | None = None  # the frame the receivers were read in
 
 
-def _formation(pos: dict[str, tuple[float, float]]) -> dict | None:
-    """The serve formation the players' positions (label -> court metres) are in, if
-    any: who serves, who is the mate, who receives left and right."""
+def _formation[K](pos: dict[K, tuple[float, float]]) -> dict | None:
+    """The serve formation the players' positions (player -> court metres:
+    label or track id) are in, if any: who serves, who is the mate, who
+    receives left and right."""
     best = None
     for near_serves in (True, False):
         srv = [k for k, (_, y) in pos.items() if (y > NET_Y) == near_serves]
@@ -130,24 +131,26 @@ def detect(frames: list[tuple[float, dict[str, Candidate]]]) -> list[Serve]:
     serves: list[Serve] = []
     i = 0
     while i < len(frames):
-        if still[i] is None:
+        first = still[i]
+        if first is None:
             i += 1
             continue
-        j = i  # the run of still frames with this server: i .. j
+        run = [first]  # the run of still frames with this server: i .. j
         while (
-            j + 1 < len(frames)
-            and still[j + 1] is not None
-            and still[j + 1]["server"] == still[i]["server"]
+            i + len(run) < len(frames)
+            and (nxt := still[i + len(run)]) is not None
+            and nxt["server"] == first["server"]
         ):
-            j += 1
+            run.append(nxt)
+        j = i + len(run) - 1
         if times[j] - times[i] >= STILL_S:
             if serves and times[i] - serves[-1].t < MIN_GAP_S:
                 serves.pop()
-            f = dict(still[j])
+            f = dict(run[-1])
             # receivers from the latest frame of the run that shows both
-            k = next((k for k in range(j, i - 1, -1) if still[k]["rcv_left"]), None)
-            f["rcv_left"] = still[k]["rcv_left"] if k is not None else None
-            f["rcv_right"] = still[k]["rcv_right"] if k is not None else None
+            k = next((k for k in range(j, i - 1, -1) if run[k - i]["rcv_left"]), None)
+            f["rcv_left"] = run[k - i]["rcv_left"] if k is not None else None
+            f["rcv_right"] = run[k - i]["rcv_right"] if k is not None else None
             serves.append(Serve(t=float(times[j]), frame=j, rcv_frame=k, **f))
         i = j + 1
     return serves

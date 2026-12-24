@@ -75,7 +75,7 @@ def _tracks(b: Recording) -> dict[str, list[tuple[float, float, float, int]]]:
         for name, p in b.positions[frame].items():
             if name in raw:
                 raw[name].append((t, p.xy_m[0], p.xy_m[1], r.number))
-    out = {}
+    out: dict[str, list] = {}
     for name, rows in raw.items():
         if not rows:
             out[name] = []
@@ -147,12 +147,12 @@ def heatmap(rows, colour) -> np.ndarray:
     to the player's colour (most). Moments on the other half are left out."""
     nx = round(court.WIDTH_M / CELL_M)
     ny = round((court.LENGTH_M - court.NET_Y) / CELL_M)
-    grid = np.zeros((ny, nx), np.float32)
+    counts = np.zeros((ny, nx), np.float32)
     for _, x, y, _ in rows:
         i, j = int((y - court.NET_Y) / CELL_M), int(x / CELL_M)
         if y >= court.NET_Y and 0 <= i < ny and 0 <= j < nx:
-            grid[i, j] += 1
-    grid = cv2.GaussianBlur(grid, (0, 0), BLUR_M / CELL_M)
+            counts[i, j] += 1
+    grid: np.ndarray = cv2.GaussianBlur(counts, (0, 0), BLUR_M / CELL_M)
     if grid.max() > 0:
         grid /= grid.max()
     s, m = MAP_PX_PER_M, 10

@@ -188,16 +188,19 @@ def foot_point(
     cx, bottom = (x1 + x2) / 2, float(y2)
     hidden = NOT_CUT
     if cut:
+        guess: float | None
+        full: float | None
         if known_height is not None:
             guess = y1 + known_height
             full = known_height
         elif geo.heights is not None and geo.heights.b < 1:
             guess = geo.heights.foot_from_top(y1)
-            full = geo.heights.predict(guess)
+            full = float(geo.heights.predict(guess))
         else:
             guess = full = None
         if (
             guess is not None
+            and full is not None
             and (y2 - y1) < SHORT_BOX * full
             and bottom < guess <= bottom + MAX_EXTEND * full
         ):
@@ -358,8 +361,7 @@ class Roster:
         chosen: dict[str, Candidate] = {}
         # 1. slots whose track is still alive and has not jumped
         for slot in self.slots:
-            cand = free.get(slot.track_id)
-            if cand is None:
+            if slot.track_id is None or (cand := free.get(slot.track_id)) is None:
                 continue
             if slot.xy_m is not None and _dist(cand.xy_m, slot.xy_m) > self._reach(
                 slot, t_s
@@ -378,17 +380,17 @@ class Roster:
         }
         # 2. slots still held take the nearest eligible track within reach
         held = [
-            slot
+            (slot, slot.xy_m)
             for slot in self.slots
             if slot.label not in chosen
             and slot.xy_m is not None
             and not slot.after_cut
             and t_s - slot.last_seen <= self.cfg.hold_s
         ]
-        for slot in sorted(held, key=lambda slot: slot.last_seen, reverse=True):
+        for slot, xy in sorted(held, key=lambda h: h[0].last_seen, reverse=True):
             best, best_d = None, self._reach(slot, t_s)
             for tid, cand in eligible.items():
-                d = _dist(cand.xy_m, slot.xy_m)
+                d = _dist(cand.xy_m, xy)
                 if d < best_d:
                     best, best_d = tid, d
             if best is not None:
@@ -401,10 +403,11 @@ class Roster:
                 continue
             if slot.track_id is not None and t_s - slot.last_seen <= self.cfg.hold_s:
                 continue  # still held, nothing within reach appeared
-            if slot.xy_m is None:
+            last_xy = slot.xy_m
+            if last_xy is None:
                 tid = next(iter(eligible))
             else:
-                tid = min(eligible, key=lambda k: _dist(eligible[k].xy_m, slot.xy_m))
+                tid = min(eligible, key=lambda k: _dist(eligible[k].xy_m, last_xy))
             cand = eligible.pop(tid)
             self._take(slot, cand, t_s)
             chosen[slot.label] = cand

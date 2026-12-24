@@ -18,11 +18,12 @@ import itertools
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import cast
 
 import numpy as np
 
 from padelcam.ball.events import GAP, START, Event
-from padelcam.ball.track import BallPoint
+from padelcam.ball.track import BallPoint, at, xy_at
 from padelcam.files import Player
 from padelcam.geometry.court import NET_Y
 from padelcam.people.serves import MATE_DEPTH_M, RECEIVER_DEPTH_M, SERVER_DEPTH_M
@@ -55,6 +56,17 @@ class HitCandidate:
     options: list[Player] = field(default_factory=list)  # everyone at the ball
     pose: dict = field(default_factory=dict)  # name -> step -> (key points, box height)
 
+    def player(self) -> Player:
+        """The hitter, of a candidate known to have one."""
+        if self.hitter is None:
+            raise ValueError(f"no hitter at frame {self.frame}")
+        return self.hitter
+
+
+def _between[T: tuple[float, ...]](p: T, q: T, a: float) -> T:
+    """The point (or box) `a` of the way from p to q."""
+    return cast(T, tuple(u + (v - u) * a for u, v in zip(p, q, strict=True)))
+
 
 def fill_holes(
     positions: dict[int, list[Player]], frames: list[int], fps: float
@@ -75,8 +87,8 @@ def fill_holes(
                 continue
             for k in range(k0 + 1, k1):
                 a = (k - k0) / (k1 - k0)
-                box = tuple(u + (v - u) * a for u, v in zip(p0.box, p1.box))
-                xy = tuple(u + (v - u) * a for u, v in zip(p0.xy, p1.xy))
+                box = _between(p0.box, p1.box, a)
+                xy = _between(p0.xy, p1.xy, a)
                 out.setdefault(frames[k], []).append(Player(p0.name, box, p0.near, xy))
     return out
 
@@ -116,7 +128,7 @@ def fill_edges(
             for k in range(k0 + 1, k1):
                 a = (k - k0) / (k1 - k0)
                 bottom = p0.box[3] + (p1.box[3] - p0.box[3]) * a
-                xy = tuple(u + (v - u) * a for u, v in zip(p0.xy, p1.xy))
+                xy = _between(p0.xy, p1.xy, a)
                 box = (x1, bottom - h, x1 + EDGE_W * h, bottom)
                 out.setdefault(frames[k], []).append(
                     Player(p0.name, box, True, xy, off=True)
@@ -186,59 +198,59 @@ def unseen(
     back = round(BACK_S * fps)
     edge = EDGE_H * frame_size[1]
     for e in evs:
+        k1: int | None
         if e.kind == START:
             k1 = e.k
         elif e.kind == GAP:  # its k is inside the gap: the ball comes back after it
-            k1 = next(
-                (j for j in range(e.k + 1, len(track)) if track[j] and track[j].seen),
-                None,
-            )
-            if k1 is None:
-                continue
+            k1 = next((j for j in range(e.k + 1, len(track)) if _seen(track, j)), None)
         else:
             continue
-        ks = [
-            j
-            for j in range(k1, min(len(track), k1 + back))
-            if track[j] is not None and track[j].seen
-        ][:BACK_POINTS]
+        if k1 is None:
+            continue
+        ks = [j for j in range(k1, min(len(track), k1 + back)) if _seen(track, j)][
+            :BACK_POINTS
+        ]
         if len(ks) < 4:
             continue
         t = np.asarray(ks, float) - k1
-        c = np.polyfit(t, np.array([(track[j].x, track[j].y) for j in ks]), 2)
+        c = np.polyfit(t, xy_at(track, ks), 2)
         best = None
         for j in range(k1 - 1, max(-1, k1 - back), -1):
-            if track[j] is not None and track[j].seen:
+            if _seen(track, j):
                 break  # back at the ball we saw: not a hidden hit
-            x, y = (np.polyval(c[:, i], j - k1) for i in range(2))
+            bx, by = (float(np.polyval(c[:, i], j - k1)) for i in range(2))
             for pl in positions.get(frames[j], []):
                 x1, y1, x2, y2 = pl.box
                 h = y2 - y1
-                dx = max(x1 - x, 0.0, x - x2)
-                dy = max(y1 - y, 0.0, y - y2)
+                dx = max(x1 - bx, 0.0, bx - x2)
+                dy = max(y1 - by, 0.0, by - y2)
                 d = math.hypot(dx, dy) / h
                 if d <= REACH and (best is None or d < best[0]):
-                    best = (d, j, float(x), float(y))
+                    best = (d, j, bx, by)
         if best is None:
             continue
         _, j, x, y = best
         after = [
-            track[q]
+            at(track, q)
             for q in range(k1, min(len(track), k1 + back))
-            if track[q] is not None and track[q].seen
+            if _seen(track, q)
         ]
         if max(math.hypot(b.x - x, b.y - y) for b in after) < AWAY_H * frame_size[1]:
             continue  # the ball stays at the player
-        k0 = next(
-            (q for q in range(k1 - 1, -1, -1) if track[q] and track[q].seen), None
-        )
+        k0 = next((q for q in range(k1 - 1, -1, -1) if _seen(track, q)), None)
         if k0 is not None and all(
-            _from_edge(track[q], frame_size) < edge for q in (k0, k1)
+            _from_edge(at(track, q), frame_size) < edge for q in (k0, k1)
         ):
             continue  # out of the picture and back
         v = 2 * c[0] * (j - k1) + c[1]
         out.append(Event(j, x, y, None, (float(v[0]), float(v[1])), UNSEEN))
     return [e for e in out if sum(abs(o.k - e.k) <= back for o in out) <= CROWD]
+
+
+def _seen(track: list[BallPoint | None], k: int) -> bool:
+    """Whether the ball was seen at track index k (not filled in)."""
+    p = track[k]
+    return p is not None and p.seen
 
 
 def _from_edge(b: BallPoint, frame_size: tuple[int, int]) -> float:

@@ -88,7 +88,7 @@ def write_video(path, video, rows, assigned, geo, header) -> None:
     by_frame = {index: (tracks, a) for (index, _, tracks), a in zip(rows, assigned)}
     writer = cv2.VideoWriter(
         str(path),
-        cv2.VideoWriter_fourcc(*"mp4v"),
+        cv2.VideoWriter.fourcc(*"mp4v"),
         header["processing_fps"],
         (1280, 720),
     )

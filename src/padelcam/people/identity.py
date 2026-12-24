@@ -59,7 +59,7 @@ from __future__ import annotations
 
 import bisect
 import heapq
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import NamedTuple
@@ -137,7 +137,7 @@ def _split_point(seg: Segment) -> int | None:
     w = SPLIT_WINDOW
     if len(idx) < 2 * w:
         return None
-    D = np.stack([seg.clean[k] for k in idx])
+    D = np.stack(seg.descs)
     cs = np.vstack([np.zeros((1, D.shape[1])), np.cumsum(D, axis=0)])
     best, best_d = None, SPLIT_DISTANCE
     for j in range(w, len(idx) - w + 1):
@@ -299,9 +299,16 @@ def teams(segs: list[Segment]) -> dict[str, int] | None:
     return {lab: int(lab in near) for lab in LABELS}
 
 
+def _desc(s: Segment) -> np.ndarray:
+    """The segment's descriptor, where the caller kept only segments with one."""
+    if s.desc is None:
+        raise ValueError(f"segment {s.id} has no appearance descriptor")
+    return s.desc
+
+
 def _two_means(segs: list[Segment]) -> tuple[list[int], list[np.ndarray]]:
     """Split segments into two appearance clusters (weighted by clean boxes)."""
-    X = np.stack([s.desc for s in segs])
+    X = np.stack([_desc(s) for s in segs])
     w = np.array([len(s.descs) for s in segs], float)
     D = np.array([[appearance.distance(a, b) for b in X] for a in X])
     i = int(np.argmax(w))
@@ -453,7 +460,7 @@ class LabelCosts:
         models: dict,
         team: dict[str, int] | None = None,
         fps: float = 25.0,
-        cuts: list[float] = (),
+        cuts: Sequence[float] = (),
     ) -> None:
         self.by_id = {s.id: s for s in segs}
         self.models = models
@@ -477,8 +484,7 @@ class LabelCosts:
         if lab == DROP:
             return DROP_COST + DROP_PER_S * (s.t1 - s.t0)
         c = ROSTER_PRIOR if lab != s.roster_label else 0.0
-        m = _model(self.models, lab, s.half) if s.desc is not None else None
-        if m is not None:
+        if s.desc is not None and (m := _model(self.models, lab, s.half)) is not None:
             c += s.evidence * appearance.distance(s.desc, m)
         return c
 
@@ -527,6 +533,8 @@ class LabelCosts:
         what to remember of it; `recent`: the last serve was within
         GAME_GAP_S."""
         team = self.team
+        if team is None:  # who plays with whom is not known: nothing to hold to
+            return 0.0, memory
         label_of = dict(on)
         who = {role: label_of.get(sid, DROP) for role, sid in roles.items()}
         serving_team, last_server, left_receiver = memory
@@ -544,14 +552,16 @@ class LabelCosts:
             pair = team[left]
             if left_receiver[pair] is not None and left_receiver[pair] != left:
                 cost += RECEIVE_COST
-            left_receiver = left_receiver[:pair] + (left,) + left_receiver[pair + 1 :]
+            left_receiver = (
+                (left, left_receiver[1]) if pair == 0 else (left_receiver[0], left)
+            )
         return cost, ServeMemory(serving_team, last_server, left_receiver)
 
 
 def label_segments(
     segs: list[Segment],
     costs: LabelCosts,
-    serves: list[tuple[float, dict[str, int]]] = (),
+    serves: Sequence[tuple[float, dict[str, int]]] = (),
 ) -> None:
     """Give every segment a player label (P1-P4) or none (DROP): the
     labelling of lowest total cost (LabelCosts) in which no two segments
@@ -648,8 +658,8 @@ def label_segments(
 
 
 def _keep_roster_names(
-    segs: list[Segment], models: dict[str, np.ndarray]
-) -> dict[str, np.ndarray]:
+    segs: list[Segment], models: dict[tuple[str, int], np.ndarray]
+) -> dict[tuple[str, int], np.ndarray]:
     """Rename the new labels to agree with the roster's for as many
     seconds as possible. The names are arbitrary (the anchor moment may
     catch the pair after a swap); keeping the roster's makes the output
@@ -694,9 +704,9 @@ def serve_roles(
         roles = {}
         for role in ("server", "mate", "rcv_left", "rcv_right"):
             tid = getattr(sv, role)
-            i = sv.rcv_frame if role.startswith("rcv") else sv.frame
-            if tid is not None and (i, tid) in seg_at:
-                roles[role] = seg_at[(i, tid)]
+            at = sv.rcv_frame if role.startswith("rcv") else sv.frame
+            if tid is not None and at is not None and (at, tid) in seg_at:
+                roles[role] = seg_at[(at, tid)]
         out.append((sv.t, roles))
     return out
 

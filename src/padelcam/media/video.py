@@ -12,6 +12,7 @@ import threading
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import overload
 
 import cv2
 import numpy as np
@@ -93,6 +94,18 @@ def frames(
         cap.release()
 
 
+@overload
+def prefetch[T](
+    items: Iterable[T], work: None = None, ahead: int = 8
+) -> Iterator[tuple[T, None]]: ...
+
+
+@overload
+def prefetch[T, U](
+    items: Iterable[T], work: Callable[[T], U], ahead: int = 8
+) -> Iterator[tuple[T, U]]: ...
+
+
 def prefetch[T, U](
     items: Iterable[T], work: Callable[[T], U] | None = None, ahead: int = 8
 ) -> Iterator[tuple[T, U | None]]:
@@ -150,7 +163,7 @@ def share[R](
     failed = threading.Event()
     results: list = [None] * len(uses)
     errors: list[Exception] = []
-    queues = [queue.Queue(maxsize=ahead) for _ in uses]
+    queues: list[queue.Queue] = [queue.Queue(maxsize=ahead) for _ in uses]
     finished = [threading.Event() for _ in uses]
 
     def stream(q: queue.Queue) -> Iterator[Frame]:

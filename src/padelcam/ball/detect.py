@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 from collections import deque
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -81,7 +81,9 @@ class BallDetector:
             device or ("cuda" if torch.cuda.is_available() else "cpu")
         )
         self.half = half and self.device.type == "cuda"
-        self.net = wasb.for_inference(wasb.load(weights, self.device), self.half)
+        self.net: torch.nn.Module | _Compiled = wasb.for_inference(
+            wasb.load(weights, self.device), self.half
+        )
         if compile and self.device.type == "cuda":
             self.net = _Compiled(self.net)
         if not 1 <= stride <= wasb.FRAMES:
@@ -176,7 +178,9 @@ class _Compiled:
 
     def __init__(self, net: torch.nn.Module):
         self.net = net
-        self.compiled = torch.compile(net, mode=COMPILE_MODE)
+        self.compiled: Callable[..., torch.Tensor] | None = torch.compile(
+            net, mode=COMPILE_MODE
+        )
 
     def __call__(self, x: torch.Tensor) -> torch.Tensor:
         if self.compiled is not None:

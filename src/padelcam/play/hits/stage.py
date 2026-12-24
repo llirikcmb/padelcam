@@ -111,9 +111,10 @@ def load(path: Path | str) -> tuple[dict, list[HitCandidate]]:
                 header = r["header"]
                 continue
             h = r["hitter"]
+            x, y = r["xy"]
             out.append(
                 HitCandidate(
-                    Event(r["k"], *r["xy"], None, None, r["kind"]),
+                    Event(r["k"], x, y, None, None, r["kind"]),
                     r["frame"],
                     r["t"],
                     None
@@ -133,7 +134,8 @@ def serve_flight(c: HitCandidate, track, times) -> tuple[float, float]:
     path. `track` is the ball track, `times` its seconds. -9 for a ball
     not seen."""
     k0, t0 = c.event.k, times[c.event.k]
-    x0, y0, x1, y1 = c.hitter.box
+    hitter = c.player()
+    x0, y0, x1, y1 = hitter.box
     h = y1 - y0
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     reach, top, (px, py, pk) = -9.0, None, (c.event.x, c.event.y, k0)
@@ -155,7 +157,7 @@ def serve_flight(c: HitCandidate, track, times) -> tuple[float, float]:
             px, py, pk = q.x, q.y, k
     if top is None:
         return reach, -9.0
-    kp = c.pose.get(c.hitter.name, {}).get(0, (None,))[0]
+    kp = c.pose.get(hitter.name, {}).get(0, (None,))[0]
     elbows = np.zeros((0, 3)) if kp is None else kp[[pose.L_ELBOW, pose.R_ELBOW]]
     elbows = elbows[elbows[:, 2] > 0.3]
     ref = elbows[:, 1].mean() if len(elbows) else y0 + 0.3 * h
@@ -266,8 +268,8 @@ def write_csv(path: Path | str, chosen: list[HitCandidate], rally_of=None) -> No
                 [
                     c.frame,
                     f"{c.t:.3f}",
-                    c.hitter.name,
-                    "near" if c.hitter.near else "far",
+                    c.player().name,
+                    "near" if c.player().near else "far",
                     round(c.event.x),
                     round(c.event.y),
                 ]

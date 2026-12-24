@@ -27,7 +27,7 @@ highest peak in each frame, no tracker), to show what the tracker adds.
 from __future__ import annotations
 
 import csv
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -80,7 +80,7 @@ class Score:
     found: int = 0  # of those, a ball within the radius
     reported: int = 0  # balls reported on vis 0/1 frames
     false: int = 0  # of those, not within the radius of a labelled ball
-    errors: list[float] | None = None  # px, of the found ones
+    errors: list[float] = field(default_factory=list)  # px, of the found ones
 
     @property
     def found_rate(self) -> float:
@@ -103,7 +103,7 @@ def score(
     """Reported balls against the hand labels. `points`: frame -> reported
     ball (or None) for every processed frame; labelled frames missing from
     it are skipped."""
-    s = Score(errors=[])
+    s = Score()
     for frame, lab in labels.items():
         if lab.vis == UNPLACEABLE or frame not in points:
             continue

@@ -29,6 +29,7 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "matplotlib>=3.11.2",
+    "mypy>=2.5.0",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
 ]
@@ -38,3 +39,11 @@ line-length = 88
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.mypy]
+files = ["src"]
+
+[[tool.mypy.overrides]]
+# no type information shipped: sklearn has none, scipy's is a separate package
+module = ["sklearn.*", "scipy.*"]
+ignore_missing_imports = true
