@@ -7,6 +7,8 @@ index and timestamp. Nothing here knows about cameras or RTSP.
 
 from __future__ import annotations
 
+import queue
+import threading
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -99,9 +101,6 @@ def prefetch[T, U](
     the CPU run while the caller waits on the GPU (OpenCV and PyTorch let go
     of the interpreter lock while they work). An error in the thread is
     raised here."""
-    import queue
-    import threading
-
     q: queue.Queue = queue.Queue(maxsize=ahead)
     done = object()
     stop = threading.Event()
@@ -147,9 +146,6 @@ def share[R](
     same time (one on the GPU while another waits for it or works on the
     CPU); a use that falls `ahead` frames behind holds the decoding up. An
     error in a use stops the others and is raised here."""
-    import queue
-    import threading
-
     done = object()
     failed = threading.Event()
     results: list = [None] * len(uses)

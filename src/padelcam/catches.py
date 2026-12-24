@@ -19,6 +19,8 @@ from pathlib import Path
 
 from padelcam.ball.events import END, Event
 from padelcam.ball.track import BallPoint
+from padelcam.pose import WRISTS, crop
+from padelcam.video import frames_at
 
 AT_BOX = 0.1  # box heights from the player's box the track may end
 HAND_TOP, HAND_LOW = 0.15, 0.75  # where hands hold a ball, box heights from the top
@@ -89,9 +91,6 @@ def find(
     """Times the ball is caught: the candidates whose player has a wrist
     within WRIST of the ball in the pose at that frame."""
     from ultralytics import YOLO
-
-    from padelcam.pose import WRISTS, crop
-    from padelcam.video import frames_at
 
     cands = candidates(evs, track, frames, positions, fps, frame_size)
     if not cands:

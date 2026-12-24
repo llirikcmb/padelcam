@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 
 from padelcam import court
+from padelcam import video as vid
 from padelcam.court import Homography
 from padelcam.lens import Lens
 from padelcam.players import Candidate
@@ -97,8 +98,6 @@ def write_video(path, video, rows, assigned, geo, header) -> None:
     the players, the other people, a minimap and the time drawn on.
     `rows` are (frame, t, tracks) from the tracks file and `header` its
     header; `assigned` the players per row."""
-    from padelcam import video as vid
-
     by_frame = {index: (tracks, a) for (index, _, tracks), a in zip(rows, assigned)}
     writer = cv2.VideoWriter(
         str(path),

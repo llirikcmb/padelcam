@@ -46,8 +46,6 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from ball_labeler import Reader, load_labels, save_labels
 
 from padelcam import files, video

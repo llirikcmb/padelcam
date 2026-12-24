@@ -5,15 +5,40 @@ prints what it found; the work is done in the modules."""
 from __future__ import annotations
 
 import argparse
+import json
 import logging
+import shutil
 import sys
 import time
 from pathlib import Path
 
+import cv2
 import numpy as np
 from pydantic import ValidationError
 
-from padelcam import config, files, video
+from padelcam import (
+    booking,
+    calib,
+    config,
+    cuts,
+    debug,
+    detect,
+    files,
+    hits,
+    identity,
+    inplay,
+    people,
+    players,
+    pose,
+    rallies,
+    reel,
+    report,
+    video,
+)
+from padelcam.ball.evaluate import RADIUS_PX, load_labels, score
+from padelcam.ball.foreign import rejector
+from padelcam.ball.track import ball_track
+from padelcam.inplay import Play
 
 SETTINGS = Path("configs/settings.json")
 
@@ -334,15 +359,10 @@ def _check(args) -> int:
 
 
 def _feature_names() -> list[str]:
-    from padelcam.calib import FEATURES
-
-    return list(FEATURES)
+    return list(calib.FEATURES)
 
 
 def _fit_court(args) -> int:
-    import cv2
-
-    from padelcam import calib
 
     rough = config.load(args.court)
     if args.plate and args.plate.exists():
@@ -397,8 +417,6 @@ def _fit_court(args) -> int:
 
 
 def _drift(args) -> int:
-    from padelcam import calib
-
     cfg = config.load(args.court)
     hom, ln = cfg.homography(), cfg.lens_model()
     info = video.probe(args.video)
@@ -426,8 +444,6 @@ def _drift(args) -> int:
 
 
 def _track(args, frames=None) -> int:
-    from padelcam import detect, people
-
     settings = config.load_settings(args.settings)
     detector = detect.make_detector(settings.detector)
     # the tracker keeps a lost track for as long, in seconds, however often it is fed
@@ -440,10 +456,6 @@ def _track(args, frames=None) -> int:
     detector.warmup((info.height, info.width))
     plate = None
     if not args.no_appearance:
-        import cv2
-
-        from padelcam import calib
-
         if args.plate and args.plate.exists():
             plate = cv2.imread(str(args.plate))
         else:
@@ -489,8 +501,6 @@ def _track(args, frames=None) -> int:
 
 
 def _cuts(args, frames=None) -> int:
-    from padelcam import cuts
-
     found = cuts.detect(args.video, args.start, _end(args), frames)
     cuts.save(args.out, found, args.video, args.start, _end(args))
     print(f"{len(found)} cuts -> {args.out}")
@@ -502,8 +512,6 @@ def _cuts(args, frames=None) -> int:
 def _scan(args) -> int:
     """`track`, `ball` and `cuts` in one pass over the recording: each
     stage in a thread of its own on the frames it takes, decoded once."""
-    from argparse import Namespace
-
     settings = config.load_settings(args.settings)
     fps = video.probe(args.video).fps
     step = max(1, round(fps / settings.processing_fps))
@@ -513,11 +521,11 @@ def _scan(args) -> int:
         "duration": args.duration,
         "settings": args.settings,
     }
-    track = Namespace(
+    track = argparse.Namespace(
         **common, out=args.tracks, plate=args.plate, no_appearance=args.no_appearance
     )
-    ball = Namespace(**common, out=args.ball, weights=None)
-    cut = Namespace(**common, out=args.cuts)
+    ball = argparse.Namespace(**common, out=args.ball, weights=None)
+    cut = argparse.Namespace(**common, out=args.cuts)
     for path in (args.tracks, args.ball, args.cuts):
         path.parent.mkdir(parents=True, exist_ok=True)
     t0 = time.perf_counter()
@@ -535,8 +543,6 @@ def _scan(args) -> int:
 
 
 def _players(args) -> int:
-    from padelcam import cuts, debug, players
-
     if args.debug_write and not args.video:
         return _fail("--debug-write needs --video")
     court_cfg = config.load(args.court)
@@ -555,8 +561,6 @@ def _players(args) -> int:
     )
     reid = None
     if header.get("appearance") and not args.no_reid:
-        from padelcam import identity
-
         assigned, _, reid = identity.resolve(
             [(t, a) for (_, t, _), a in zip(rows, assigned)], cuts=cut_times
         )
@@ -614,13 +618,13 @@ def _players(args) -> int:
 
 
 def _ball(args, frames=None) -> int:
-    from padelcam.ball import detect
+    from padelcam.ball import detect as ball_detect  # torch: only for this stage
 
     settings = config.load_settings(args.settings)
     cfg = settings.ball
     step = max(1, round(video.probe(args.video).fps / settings.processing_fps))
     t0 = time.perf_counter()
-    n, seen, fps = detect.run(
+    n, seen, fps = ball_detect.run(
         args.video,
         args.out,
         args.weights or cfg.weights,
@@ -642,8 +646,6 @@ def _ball(args, frames=None) -> int:
 
 
 def _hit_candidates(args) -> int:
-    from padelcam import hits
-
     settings = config.load_settings(args.settings)
     vid = args.video or Path(files.read_ball_header(args.ball)["video"])
     sound = None if args.no_audio else (args.audio or vid)
@@ -669,8 +671,6 @@ def _hit_candidates(args) -> int:
 
 
 def _poses(args) -> int:
-    from padelcam import pose
-
     settings = config.load_settings(args.settings)
     t0 = time.perf_counter()
     p = pose.sample(
@@ -687,8 +687,6 @@ def _poses(args) -> int:
 
 
 def _rallies(args) -> int:
-    from padelcam import cuts, hits, inplay, pose, rallies
-
     settings = config.load_settings(args.settings)
     header, cands = hits.load(args.candidates)
     if "net_stops" not in header:
@@ -735,9 +733,6 @@ def _rallies(args) -> int:
 
 
 def _report(args) -> int:
-    import shutil
-
-    from padelcam import booking, reel, report
 
     settings = config.load_settings(args.settings)
     b = booking.load(
@@ -781,7 +776,6 @@ def _play(positions, poses, cut_file, settings):
     """padelcam.inplay.Play, if the poses are given."""
     if poses is None:
         return None
-    from padelcam.inplay import Play
 
     return Play.load(positions, poses, Path(settings.rallies.model), cut_file)
 
@@ -790,8 +784,6 @@ def _play(positions, poses, cut_file, settings):
 
 
 def _hits(args) -> int:
-    from padelcam import hits
-
     settings = config.load_settings(args.settings)
     header, cands = hits.load(args.candidates)
     chosen, with_sound = hits.choose(
@@ -807,10 +799,7 @@ def _hits(args) -> int:
 
 
 def _ball_train(args) -> int:
-    import json
-
-    from padelcam.ball import train
-    from padelcam.ball.evaluate import load_labels
+    from padelcam.ball import train  # torch: only for this command
 
     settings = config.load_settings(args.settings)
 
@@ -834,10 +823,6 @@ def _ball_train(args) -> int:
 
 
 def _ball_eval(args) -> int:
-    from padelcam.ball.evaluate import RADIUS_PX, load_labels, score
-    from padelcam.ball.foreign import rejector
-    from padelcam.ball.track import ball_track
-
     if (args.positions is None) != (args.poses is None):
         return _fail("--positions and --poses go together")
     if args.poses and not (args.court and args.tracks):
@@ -880,28 +865,22 @@ def _ball_eval(args) -> int:
 
 
 def _hits_train(args) -> int:
-    import json
 
-    from padelcam import hits
-
-    models, report = hits.train(json.loads(args.plan.read_text()))
-    print("\n".join(report))
+    models, lines = hits.train(json.loads(args.plan.read_text()))
+    print("\n".join(lines))
     hits.save_models(args.out, models)
     print(f"model -> {args.out}")
     return 0
 
 
 def _rallies_train(args) -> int:
-    import json
-
-    from padelcam import inplay
 
     try:
-        model, report = inplay.train(json.loads(args.plan.read_text()))
+        model, summary = inplay.train(json.loads(args.plan.read_text()))
     except ValueError as e:
         return _fail(str(e))
     model.save(args.out)
-    print(f"{report} -> {args.out}")
+    print(f"{summary} -> {args.out}")
     return 0
 
 

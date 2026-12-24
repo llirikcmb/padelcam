@@ -27,7 +27,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from padelcam import epic, overlay, video
+from padelcam import epic, overlay, pose, scene, video
 from padelcam.booking import Booking, Rally
 from padelcam.overlay import OUT_H, OUT_W
 
@@ -150,8 +150,6 @@ class Painter:
     court for the data view) and what was found over it."""
 
     def __init__(self, b: Booking, data_view: bool = False, pose_weights=None) -> None:
-        from padelcam import scene
-
         self.b = b
         self.view = overlay.View.of(b.court)
         self.data_view = data_view
@@ -171,8 +169,6 @@ class Painter:
     def players(self, img, image, frame: int, t: float, rally: Rally | None) -> None:
         """Rings at the players' feet and their tags; skeletons in the data
         view. The player who just hit gets a bigger tag."""
-        from padelcam import pose
-
         placed = self.b.positions.get(frame, {})
         recent = None
         if rally is not None:

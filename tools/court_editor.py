@@ -34,7 +34,6 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from padelcam import config, court, lens, overlay, video
 
 # From the far end towards the camera, left to right, as the camera sees the

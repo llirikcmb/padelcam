@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 from padelcam.files import read_positions
@@ -29,8 +30,6 @@ PRECISION = 16
 def crop(model, im, box):
     """COCO key points (x, y, confidence; frame pixels) of the player in
     `box`, or None."""
-    import cv2
-
     H, W = im.shape[:2]
     x1, y1, x2, y2 = box
     h = y2 - y1
