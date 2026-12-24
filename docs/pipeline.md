@@ -21,7 +21,8 @@ its own, writing the same files they write alone. `make stages` runs
 `scan`, `players`, then `hit-candidates` and `poses` side by side, then
 `rallies`: 5 minutes of match A in about 285 s on a laptop RTX 3050.
 `make analyse MATCH=<name>` runs them and the report on the whole of
-`data/samples/<name>.mp4` (START 0, no DURATION).
+`data/samples/<name>.mp4` (START 0, no DURATION). The formats of these
+files are written and read in one place, `padelcam.files`.
 
 ## Court calibration
 
@@ -111,7 +112,8 @@ leaves each hitter. Code: `padelcam.hits`, `padelcam.catches`,
   here and in `hit-candidates` run in half precision).
 - In play or not: from the pose of all four players (in a rally they
   crouch, raise the racket, follow the ball; between points they walk,
-  straighten up, turn away), scored by gradient-boosted trees.
+  straighten up, turn away), scored by gradient-boosted trees
+  (`padelcam.inplay`).
 - A rally: a stretch in play with its hits and those up to 2 s before
   it. It ends where the ball stops at the net or a player catches it,
   else 1.1 s after the last hit; an edit cut ends it too, and so does
@@ -127,7 +129,7 @@ leaves each hitter. Code: `padelcam.hits`, `padelcam.catches`,
   serving.
 
 `rallies` writes `rallies.csv` (start, end, how it ended, hits) and the
-hits with their rally. Code: `padelcam.rallies`.
+hits with their rally. Code: `padelcam.inplay`, `padelcam.rallies`.
 
 ## Report and videos (`report`)
 

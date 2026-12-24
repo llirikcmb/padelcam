@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 
 from padelcam import booking, config, epic, reel, video
-from padelcam.ball.foreign import Play
+from padelcam.inplay import Play
 
 ROOT = Path(__file__).resolve().parents[1]
 STEM = "match_a_1500"

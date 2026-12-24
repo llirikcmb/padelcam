@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 from pydantic import ValidationError
 
-from padelcam import config, video
+from padelcam import config, files, video
 
 SETTINGS = Path("configs/settings.json")
 
@@ -478,7 +478,7 @@ def _track(args, frames=None) -> int:
         "tracker": settings.tracker.model_dump(),
         "appearance": plate is not None,
     }
-    people.write_tracks(args.out, rows(), header)
+    files.write_tracks(args.out, rows(), header)
     wall = time.perf_counter() - t0
     n = stats["n"]
     print(
@@ -535,13 +535,13 @@ def _scan(args) -> int:
 
 
 def _players(args) -> int:
-    from padelcam import cuts, debug, people, players
+    from padelcam import cuts, debug, players
 
     if args.debug_write and not args.video:
         return _fail("--debug-write needs --video")
     court_cfg = config.load(args.court)
     settings = config.load_settings(args.settings)
-    header, rows = people.read_tracks(args.tracks)
+    header, rows = files.read_tracks(args.tracks)
     if tuple(header["frame_size"]) != tuple(court_cfg.frame_size):
         return _fail(
             f"{args.tracks} is {header['frame_size']}, the calibration was made on "
@@ -561,7 +561,7 @@ def _players(args) -> int:
             [(t, a) for (_, t, _), a in zip(rows, assigned)], cuts=cut_times
         )
     if args.positions:
-        players.write_positions(args.positions, rows, assigned)
+        files.write_positions(args.positions, players.positions(rows, assigned))
 
     counts: dict[int, int] = {}
     hidden = {players.CUT_BY_FRAME: 0, players.CUT_BY_PERSON: 0}
@@ -643,10 +643,9 @@ def _ball(args, frames=None) -> int:
 
 def _hit_candidates(args) -> int:
     from padelcam import hits
-    from padelcam.ball.detect import read_header
 
     settings = config.load_settings(args.settings)
-    vid = args.video or Path(read_header(args.ball)["video"])
+    vid = args.video or Path(files.read_ball_header(args.ball)["video"])
     sound = None if args.no_audio else (args.audio or vid)
     header, cands, took = hits.build(
         args.ball,
@@ -688,7 +687,7 @@ def _poses(args) -> int:
 
 
 def _rallies(args) -> int:
-    from padelcam import cuts, hits, pose, rallies
+    from padelcam import cuts, hits, inplay, pose, rallies
 
     settings = config.load_settings(args.settings)
     header, cands = hits.load(args.candidates)
@@ -701,7 +700,7 @@ def _rallies(args) -> int:
         found = rallies.find(
             chosen,
             pose.Poses.load(args.poses),
-            rallies.Model.load(settings.rallies.model),
+            inplay.Model.load(settings.rallies.model),
             header["net_stops"],
             cuts.load(args.cuts),
             header.get("catches", []),
@@ -779,10 +778,10 @@ def _report(args) -> int:
 
 
 def _play(positions, poses, cut_file, settings):
-    """padelcam.ball.foreign.Play, if the poses are given."""
+    """padelcam.inplay.Play, if the poses are given."""
     if poses is None:
         return None
-    from padelcam.ball.foreign import Play
+    from padelcam.inplay import Play
 
     return Play.load(positions, poses, Path(settings.rallies.model), cut_file)
 
@@ -835,7 +834,6 @@ def _ball_train(args) -> int:
 
 
 def _ball_eval(args) -> int:
-    from padelcam.ball.detect import read_candidates
     from padelcam.ball.evaluate import RADIUS_PX, load_labels, score
     from padelcam.ball.foreign import rejector
     from padelcam.ball.track import ball_track
@@ -844,7 +842,7 @@ def _ball_eval(args) -> int:
         return _fail("--positions and --poses go together")
     if args.poses and not (args.court and args.tracks):
         return _fail("--poses needs --court and --tracks")
-    header, rows = read_candidates(args.ball)
+    header, rows = files.read_ball(args.ball)
     labels = load_labels(args.labels)
     frames = [r[0] for r in rows]
     play = _play(
@@ -896,10 +894,10 @@ def _hits_train(args) -> int:
 def _rallies_train(args) -> int:
     import json
 
-    from padelcam import rallies
+    from padelcam import inplay
 
     try:
-        model, report = rallies.train(json.loads(args.plan.read_text()))
+        model, report = inplay.train(json.loads(args.plan.read_text()))
     except ValueError as e:
         return _fail(str(e))
     model.save(args.out)

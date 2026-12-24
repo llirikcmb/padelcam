@@ -3,10 +3,11 @@ import pytest
 
 from padelcam import hits
 from padelcam.ball.events import Event
+from padelcam.files import Player
 
 
 def player(name, box, near, y=None):
-    return hits.Player(
+    return Player(
         name, box, near, (5.0, y if y is not None else (15.0 if near else 5.0))
     )
 

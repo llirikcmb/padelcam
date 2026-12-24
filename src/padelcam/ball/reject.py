@@ -7,9 +7,10 @@ from pathlib import Path
 
 from padelcam import config
 from padelcam.ball import flight
-from padelcam.ball.carried import carried, load_boxes
+from padelcam.ball.carried import carried
 from padelcam.ball.track import Tracklet
 from padelcam.camera import Camera
+from padelcam.files import read_boxes
 
 
 def rejector(
@@ -34,7 +35,7 @@ def rejector(
     if tracks is not None:
         if frames is None:
             raise ValueError("tracks need the video frame of each tracker frame")
-        boxes = load_boxes(tracks)
+        boxes = read_boxes(tracks)
         tests.append(lambda t: carried(t, frames, boxes) is True)
     if not tests:
         return None

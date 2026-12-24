@@ -52,20 +52,19 @@ Thresholds were set on A, C and C2 50:00 (docs/measurements.md).
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
-from padelcam import config, cuts, rallies
+from padelcam import config
 from padelcam.ball import flight
-from padelcam.ball.carried import Box, load_boxes
 from padelcam.ball.reject import rejector as court_rejector
 from padelcam.ball.track import Tracklet, tracklets
 from padelcam.camera import Camera
 from padelcam.court import LENGTH_M, NET_Y, WIDTH_M
-from padelcam.hits import Player, load_positions
-from padelcam.pose import WRISTS, Poses
+from padelcam.files import Box, read_boxes
+from padelcam.inplay import Play
+from padelcam.pose import WRISTS
 
 OUTLINE_PX = 15.0  # our court's side walls are widened by this in the picture
 WEAK_EXTENT_PX = 100.0
@@ -132,31 +131,6 @@ class Picture:
     def near_half(self, u: float, v: float) -> bool:
         """Inside, and below the net's foot."""
         return self.inside(u, v) and v > np.interp(u, self.net[:, 0], self.net[:, 1])
-
-
-@dataclass
-class Play:
-    """What the later stages know about the stretch."""
-
-    stretches: list[tuple[float, float]]  # in play (the in-play model), seconds
-    players: dict[int, list[Player]]  # video frame -> our players
-    poses: Poses
-
-    @classmethod
-    def load(
-        cls,
-        positions: Path,
-        poses: Path,
-        model: Path,
-        cut_file: Path | None = None,
-    ) -> Play:
-        """From `padelcam players --positions`, `padelcam poses`, the
-        in-play model and `padelcam cuts`."""
-        p = Poses.load(poses)
-        log_odds = rallies.in_play_log_odds(
-            p, rallies.Model.load(model), cuts.load(cut_file)
-        )
-        return cls(rallies.segments(p.t, log_odds), load_positions(positions), p)
 
 
 def box_gap(x: float, y: float, box) -> float:
@@ -368,7 +342,7 @@ def rejector(
         Camera.from_court(config.load(court)),
         [r[1] for r in rows],
         frames,
-        load_boxes(tracks),
+        read_boxes(tracks),
         tuple(header["frame_size"]),
         tracklets([r[2] for r in rows], fps),
     )

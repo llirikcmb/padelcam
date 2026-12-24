@@ -1,6 +1,7 @@
-from padelcam import catches, hits
+from padelcam import catches
 from padelcam.ball.events import END, Event
 from padelcam.ball.track import BallPoint
+from padelcam.files import Player
 
 FPS = 25.0
 BOX = (100.0, 100.0, 140.0, 200.0)  # a player 100 px tall
@@ -17,7 +18,7 @@ def setup(n_before, after=()):
     for k, x, y in after:
         track[k] = BallPoint(x, y, True, 0)
     frames = list(range(100))
-    positions = {f: [hits.Player("P1", BOX, True)] for f in frames}
+    positions = {f: [Player("P1", BOX, True)] for f in frames}
     ev = Event(40, 130.0, 150.0, None, None, END)
     return [ev], track, frames, positions
 

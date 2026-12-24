@@ -6,12 +6,12 @@ players are 80 to 100 px tall in the frame, too small to pose whole).
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
+from padelcam.files import read_positions
 from padelcam.video import frames_at
 
 PLAYERS = ("P1", "P2", "P3", "P4")
@@ -102,9 +102,8 @@ def sample(
     """Pose every player every step_s through the positions' stretch."""
     from ultralytics import YOLO
 
-    with open(positions) as f:
-        rows = [r for r in map(json.loads, f) if "players" in r]
-    times = np.array([r["t"] for r in rows])
+    rows = read_positions(positions)
+    times = np.array([t for _, t, _ in rows])
     grid = np.arange(times[0], times[-1], step_s) if len(rows) else np.zeros(0)
     picks = np.clip(np.searchsorted(times, grid), 0, max(len(rows) - 1, 0))
     picks = [
@@ -117,23 +116,23 @@ def sample(
     XY = np.full((n, 4, 2), np.nan, np.float32)
     want: dict[int, list[int]] = {}
     for j, i in enumerate(picks):
-        want.setdefault(rows[i]["frame"], []).append(j)
+        want.setdefault(rows[i][0], []).append(j)
     model = YOLO(str(model_path))
     for frame, im in frames_at(video, sorted(want)):
         for j in want[frame]:
-            players = rows[picks[j]]["players"]
+            players = rows[picks[j]][2]
             for p, name in enumerate(PLAYERS):
                 pl = players.get(name)
-                if not pl:
+                if pl is None:
                     continue
-                B[j, p] = pl["box"]
-                XY[j, p] = pl["xy_m"]
-                kp = crop(model, im, tuple(pl["box"]))
+                B[j, p] = pl.box
+                XY[j, p] = pl.xy_m
+                kp = crop(model, im, pl.box)
                 if kp is not None:
                     K[j, p] = kp
     return Poses(
         times[picks] if n else np.zeros(0),
-        np.array([rows[i]["frame"] for i in picks], int),
+        np.array([rows[i][0] for i in picks], int),
         K,
         B,
         XY,

@@ -5,7 +5,7 @@ tracker see every `people_every`-th of those frames, and the boxes in the
 frames between are drawn in a straight line from the box before to the
 box after (a player moves a few centimetres in a 30th of a second; the
 ball, which does not, has its own stage). This is the slow, GPU-bound part and runs once per recording; its output goes to a tracks
-file (`write_tracks` / `read_tracks`, JSON lines). Given the clean plate,
+file (padelcam.files, JSON lines). Given the clean plate,
 it also describes what each confident box looks like (padelcam.appearance)
 while the frame is decoded anyway; descriptors go to a sidecar
 `<tracks>.app.npz`, 80 bytes a box.
@@ -18,11 +18,9 @@ protocol, so tests run this stage with a fake detector.
 
 from __future__ import annotations
 
-import json
 import logging
 import time
 from collections.abc import Iterable, Iterator
-from pathlib import Path
 
 import numpy as np
 
@@ -102,73 +100,3 @@ def interpolate(a: list[Track], b: list[Track], w: float) -> list[Track]:
         )
         out.append(Track(t.id, t.label, (1 - w) * t.conf + w * u.conf, box))
     return out
-
-
-def sidecar(path: Path | str) -> Path:
-    """The appearance descriptor file that goes with a tracks file."""
-    return Path(str(path).removesuffix(".jsonl") + ".app.npz")
-
-
-def write_tracks(
-    path: Path | str, rows: Iterator[tuple[int, float, list[Track]]], header: dict
-) -> None:
-    """Write the tracks file (one JSON line per frame after a header) and, if tracks
-    carry descriptors, its sidecar."""
-    frames, ids, descs = [], [], []
-    with open(path, "w") as f:
-        f.write(json.dumps({"header": header}) + "\n")
-        for index, t_s, tracks in rows:
-            f.write(
-                json.dumps(
-                    {
-                        "frame": index,
-                        "t": round(t_s, 3),
-                        "tracks": [
-                            [t.id, *t.xyxy, round(t.conf, 3), t.label] for t in tracks
-                        ],
-                    }
-                )
-                + "\n"
-            )
-            for t in tracks:
-                if t.desc is not None:
-                    frames.append(index)
-                    ids.append(t.id)
-                    descs.append(np.round(t.desc * 255).astype(np.uint8))
-    if descs:
-        np.savez_compressed(
-            sidecar(path),
-            frame=np.array(frames, np.int32),
-            track=np.array(ids, np.int32),
-            desc=np.stack(descs),
-        )
-
-
-def read_tracks(path: Path | str) -> tuple[dict, list[tuple[int, float, list[Track]]]]:
-    """The tracks file back: its header and (frame, t, tracks) per frame, with
-    descriptors from the sidecar if there is one."""
-    descs: dict[tuple[int, int], np.ndarray] = {}
-    side = sidecar(path)
-    if side.exists():
-        z = np.load(side)
-        for fi, ti, d in zip(z["frame"], z["track"], z["desc"]):
-            descs[(int(fi), int(ti))] = d
-    with open(path) as f:
-        header = json.loads(f.readline())["header"]
-        rows = []
-        for line in f:
-            r = json.loads(line)
-            tracks = []
-            for tid, x1, y1, x2, y2, conf, label in r["tracks"]:
-                d = descs.get((r["frame"], tid))
-                tracks.append(
-                    Track(
-                        tid,
-                        label,
-                        conf,
-                        (x1, y1, x2, y2),
-                        None if d is None else appearance.decode(d.tolist()),
-                    )
-                )
-            rows.append((r["frame"], r["t"], tracks))
-    return header, rows

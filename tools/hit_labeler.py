@@ -53,8 +53,8 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from padelcam import config, video
-from padelcam.ball import detect, track
+from padelcam import config, files, video
+from padelcam.ball import track
 
 WIN = "hit labeler"
 VIEW_W = 1280  # fits a 1920 x 1080 screen with the bar and title
@@ -164,7 +164,7 @@ def main() -> int:
 
     guess: dict[int, tuple[float, float]] = {}
     if args.ball:
-        _, rows = detect.read_candidates(args.ball)
+        _, rows = files.read_ball(args.ball)
         pts = track.ball_track([r[2] for r in rows], fps)
         guess = {r[0]: (p.x, p.y) for r, p in zip(rows, pts, strict=True) if p}
 

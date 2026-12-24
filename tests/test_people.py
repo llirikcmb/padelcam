@@ -5,7 +5,7 @@ import cv2
 import numpy as np
 import pytest
 
-from padelcam import appearance, config, people, players
+from padelcam import appearance, config, files, people, players
 from padelcam.detect.base import Detections, Track
 from tests.test_players import GEO, HOM
 
@@ -58,9 +58,9 @@ def test_track_writes_and_reads_back(clip, tmp_path):
             clip, settings, FakeDetector(boxes), PassTracker()
         )
     )
-    people.write_tracks(out, rows, {"frame_size": [1920, 1080]})
-    header, back = people.read_tracks(out)
-    assert not people.sidecar(out).exists()  # no plate, no descriptors
+    files.write_tracks(out, rows, {"frame_size": [1920, 1080]})
+    header, back = files.read_tracks(out)
+    assert not files.tracks_sidecar(out).exists()  # no plate, no descriptors
     assert header["frame_size"] == [1920, 1080]
     assert len(back) == 5 and [r[0] for r in back] == [0, 2, 4, 6, 8]
     assert back[0][2][0].xyxy == tuple(int(v) for v in boxes[0])
@@ -95,9 +95,9 @@ def test_track_with_a_plate_stores_descriptors(clip, tmp_path):
             clip, settings, FakeDetector([box]), PassTracker(), plate=plate
         )
     )
-    people.write_tracks(out, rows, {"frame_size": [1920, 1080]})
-    assert people.sidecar(out).exists()
-    _, back = people.read_tracks(out)
+    files.write_tracks(out, rows, {"frame_size": [1920, 1080]})
+    assert files.tracks_sidecar(out).exists()
+    _, back = files.read_tracks(out)
     d = back[0][2][0].desc
     assert d is not None and d.shape == (appearance.DIM,)
     assert d[appearance.PART_DIM - 4] > 0.9  # black shirt: darkest grey bin

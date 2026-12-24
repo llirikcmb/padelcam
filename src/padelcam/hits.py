@@ -36,19 +36,24 @@ largest total wins.
 
 from __future__ import annotations
 
+import csv
 import itertools
 import json
 import math
+import pickle
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
-from padelcam import pose, trees
-from padelcam.ball.events import GAP, START, Event
-from padelcam.ball.track import BallPoint
+from padelcam import audio, catches, config, pose, trees
+from padelcam.ball.events import GAP, START, Event, events, net_stops
+from padelcam.ball.reject import rejector
+from padelcam.ball.track import BallPoint, ball_track
 from padelcam.court import NET_Y
+from padelcam.files import Player, read_ball, read_hit_labels, read_players
 from padelcam.pose import SHOULDERS, WRISTS
 from padelcam.serves import MATE_DEPTH_M, RECEIVER_DEPTH_M, SERVER_DEPTH_M
 from padelcam.video import frames_at
@@ -86,7 +91,6 @@ UNSEEN = "unseen"  # Event.kind of a hit inferred where the ball came back
 # with the sound of the ball on the racket
 PICTURE = "video"
 WITH_SOUND = "audio"
-LABEL_HIT = "hit"  # tools/hit_labeler.py's kind of a hit; any other ends a rally
 
 FEATURES = [
     "rel_y",  # ball height in the box: 0 head, 1 feet
@@ -122,17 +126,6 @@ FEATURES = [
 
 
 @dataclass
-class Player:
-    """A player as the hit stage knows them: name, box and where they stand."""
-
-    name: str
-    box: tuple[float, float, float, float]
-    near: bool  # on the camera's half
-    xy: tuple[float, float] = (0.0, 0.0)  # court metres
-    off: bool = False  # out of the picture at a side edge (see fill_edges)
-
-
-@dataclass
 class HitCandidate:
     """A break in the ball's path that may be a hit, with its hitter and features."""
 
@@ -143,21 +136,6 @@ class HitCandidate:
     features: dict[str, float] = field(default_factory=dict)
     options: list[Player] = field(default_factory=list)  # everyone at the ball
     pose: dict = field(default_factory=dict)  # name -> step -> (key points, box height)
-
-
-def load_positions(path: Path | str) -> dict[int, list[Player]]:
-    """`padelcam players --positions` output: video frame -> players."""
-    out: dict[int, list[Player]] = {}
-    with open(path) as f:
-        for line in f:
-            r = json.loads(line)
-            if "players" not in r:
-                continue
-            out[r["frame"]] = [
-                Player(name, tuple(p["box"]), p["xy_m"][1] > NET_Y, tuple(p["xy_m"]))
-                for name, p in r["players"].items()
-            ]
-    return out
 
 
 def fill_holes(
@@ -707,8 +685,6 @@ class Model:
 
 def save_models(path: Path | str, models: dict[str, Model]) -> None:
     """Models by name (PICTURE, WITH_SOUND) into one file."""
-    import pickle
-
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     with open(path, "wb") as f:
         pickle.dump({k: (m.features, m.est, m.decoder) for k, m in models.items()}, f)
@@ -716,8 +692,6 @@ def save_models(path: Path | str, models: dict[str, Model]) -> None:
 
 def load_models(path: Path | str) -> dict[str, Model]:
     """The hit models from a file made by `padelcam hits-train`."""
-    import pickle
-
     with open(path, "rb") as f:  # our own file, made by `padelcam hits-train`
         d = pickle.load(f)
     return {k: Model(*v) for k, v in d.items()}
@@ -784,30 +758,6 @@ def best_chain(
 
 TOL_S = 0.3  # a reported hit this close to a hand-labelled one is right
 TARGET_S = 0.2  # for training: the candidate nearest a labelled hit, this close
-
-
-def load_labels(
-    path: Path | str,
-) -> tuple[list[float], list[tuple[float, float, bool]]]:
-    """tools/hit_labeler.py output: the hit times, and (first hit, end,
-    closed) of each rally; one the labels leave open ends a second after
-    its last hit."""
-    import csv
-
-    hits_t, spans, first, last = [], [], None, None
-    with open(path) as f:
-        for r in csv.DictReader(f):
-            t = float(r["t"])
-            if r["kind"] == LABEL_HIT:
-                hits_t.append(t)
-                first = t if first is None else first
-                last = t
-            elif first is not None:
-                spans.append((first, t, True))
-                first = None
-    if first is not None:
-        spans.append((first, last + 1.0, False))
-    return sorted(hits_t), spans
 
 
 def targets(
@@ -936,23 +886,15 @@ def build(
     with their features, from the ball candidates, the court, the people
     tracks and the players' positions; the pose from `video`, the sound
     from `sound` if given. Also seconds spent per part."""
-    import time
-
-    from padelcam import audio, catches, config
-    from padelcam.ball.detect import read_candidates
-    from padelcam.ball.events import events, net_stops
-    from padelcam.ball.reject import rejector
-    from padelcam.ball.track import ball_track
-
     t0 = time.perf_counter()
-    ball_header, rows = read_candidates(ball)
+    ball_header, rows = read_ball(ball)
     fps = ball_header["fps"]
     frames = [r[0] for r in rows]
     times = [r[1] for r in rows]
     track = ball_track(
         [r[2] for r in rows], fps, rejector(fps, Path(court), Path(tracks), frames)
     )
-    pos = load_positions(positions)
+    pos = read_players(positions)
     evs = events(track, fps)
     cands = candidates(evs, track, frames, times, pos, fps, ball_header["frame_size"])
     t1 = time.perf_counter()
@@ -1012,12 +954,10 @@ def train(plan: list[dict]) -> tuple[dict[str, Model], list[str]]:
     """The hit models, PICTURE and WITH_SOUND, from a plan of {candidates,
     labels} windows; the second only from windows that have sound. Also a
     line of report per model."""
-    from padelcam import audio
-
     sets = []
     for s in plan:
         _, cands = load(s["candidates"])
-        hit_t, _ = load_labels(s["labels"])
+        hit_t, _ = read_hit_labels(s["labels"])
         sets.append((cands, targets(cands, hit_t)))
     names = {PICTURE: FEATURES, WITH_SOUND: FEATURES + audio.FEATURES}
     decoders = {PICTURE: Decoder(bias=-2.5), WITH_SOUND: Decoder(bias=-2.75)}
@@ -1039,8 +979,6 @@ def train(plan: list[dict]) -> tuple[dict[str, Model], list[str]]:
 def write_csv(path: Path | str, chosen: list[HitCandidate], rally_of=None) -> None:
     """The hits, one row each; with `rally_of` (id of a candidate -> rally
     number) a rally column too."""
-    import csv
-
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="") as f:
         w = csv.writer(f)
@@ -1064,7 +1002,7 @@ def write_csv(path: Path | str, chosen: list[HitCandidate], rally_of=None) -> No
 
 def score_text(chosen: list[HitCandidate], labels: Path | str) -> str:
     """Recall and precision against hand labels, as a line of text."""
-    hit_t, _ = load_labels(labels)
+    hit_t, _ = read_hit_labels(labels)
     right, reported, labelled = score(chosen, hit_t)
     return (
         f"within {TOL_S} s: recall {right}/{labelled} "

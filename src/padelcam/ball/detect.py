@@ -21,8 +21,10 @@ import cv2
 import numpy as np
 import torch
 
+from padelcam import files
 from padelcam import video as vid
 from padelcam.ball import wasb
+from padelcam.ball.contrast import OFFSETS_S, Buffer
 
 log = logging.getLogger(__name__)
 COMPILE_MODE = "max-autotune-no-cudagraphs"  # torch.compile; see BallDetector
@@ -199,29 +201,6 @@ def _tee_shape(images: Iterable[np.ndarray], fn):
         yield shapes.popleft(), out
 
 
-def read_header(path) -> dict:
-    """The header of `padelcam ball` output (video, fps, weights, ...)."""
-    import json
-
-    with open(path) as f:
-        return json.loads(f.readline())["header"]
-
-
-def read_candidates(path) -> tuple[dict, list[tuple[int, float, list[tuple]]]]:
-    """Output of `padelcam ball`: header and (frame, t, [(x, y, score,
-    peak, contrast)]) per processed frame; contrast (None where unknown)
-    is missing in files written before it was added."""
-    import json
-
-    with open(path) as f:
-        header = json.loads(f.readline())["header"]
-        rows = []
-        for line in f:
-            r = json.loads(line)
-            rows.append((r["frame"], r["t"], [tuple(c) for c in r["c"]]))
-    return header, rows
-
-
 def run(
     video: Path | str,
     out: Path | str,
@@ -240,10 +219,6 @@ def run(
     JSON line per frame after a header. Frames processed, frames with a
     candidate, and the frame rate they stand for. `frames`: those frames
     already decoded (see video.share)."""
-    import json
-    import math
-
-    from padelcam.ball.contrast import OFFSETS_S, Buffer
 
     det = BallDetector(
         weights, threshold=threshold, half=half, compile=compile, stride=stride
@@ -280,7 +255,7 @@ def run(
             "stride": stride,
             "contrast_offsets_s": list(OFFSETS_S),
         }
-        f.write(json.dumps({"header": header}) + "\n")
+        f.write(files.ball_header_line(header))
 
         def write(done):
             nonlocal n, seen
@@ -288,18 +263,15 @@ def run(
                 index, t_s = stamps[k]
                 n += 1
                 seen += bool(cands)
-                row = [
-                    [
-                        round(c.x, 1),
-                        round(c.y, 1),
-                        round(c.score, 2),
-                        round(c.peak, 3),
-                        None if math.isnan(v) else round(v),
-                    ]
-                    for c, v in zip(cands, contrast, strict=True)
-                ]
                 f.write(
-                    json.dumps({"frame": index, "t": round(t_s, 3), "c": row}) + "\n"
+                    files.ball_line(
+                        index,
+                        t_s,
+                        (
+                            (c.x, c.y, c.score, c.peak, v)
+                            for c, v in zip(cands, contrast, strict=True)
+                        ),
+                    )
                 )
 
         frame_wh = (info.width, info.height)

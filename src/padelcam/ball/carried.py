@@ -12,34 +12,16 @@ the diagonal of the range of that over the tracklet.
 
 from __future__ import annotations
 
-import json
 from collections import Counter
-from pathlib import Path
 
 import numpy as np
 
 from padelcam.ball.track import Tracklet
+from padelcam.files import Box
 
 MARGIN = 0.15  # a box is widened by this share of its size on every side
 MIN_INSIDE = 0.8  # share of the tracklet's points in the same player's box
 MAX_SPREAD = 0.25  # relative movement still counted as carried
-
-Box = tuple[int, float, float, float, float]  # track id, x1, y1, x2, y2
-
-
-def load_boxes(path: Path) -> dict[int, list[Box]]:
-    """frame -> person boxes, from `padelcam track` output."""
-    out: dict[int, list[Box]] = {}
-    with open(path) as f:
-        next(f)  # header
-        for line in f:
-            r = json.loads(line)
-            out[r["frame"]] = [
-                (int(b[0]), *map(float, b[1:5]))
-                for b in r["tracks"]
-                if b[6] == "person"
-            ]
-    return out
 
 
 def holder(

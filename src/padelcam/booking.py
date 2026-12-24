@@ -6,16 +6,15 @@ and their hits, where the players stood, where the ball was. The report
 from __future__ import annotations
 
 import csv
-import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from padelcam import config, cuts, video
+from padelcam.ball.foreign import rejector
+from padelcam.ball.track import ball_track
 from padelcam.config import CourtConfig
-
-if TYPE_CHECKING:
-    from padelcam.ball.foreign import Play
+from padelcam.files import read_ball, read_positions
+from padelcam.inplay import Play
 
 
 @dataclass
@@ -103,28 +102,17 @@ def _read_rallies(path: Path, hits_path: Path) -> tuple[list[Rally], list[Hit]]:
 
 
 def _read_positions(path: Path) -> dict[int, dict[str, Placed]]:
-    out = {}
-    with open(path) as f:
-        for line in f:
-            r = json.loads(line)
-            if "players" not in r:
-                continue
-            out[r["frame"]] = {
-                k: Placed(tuple(p["xy_m"]), tuple(p["box"]))
-                for k, p in r["players"].items()
-                if p.get("on_court", True)
-            }
-    return out
+    """The players on the court, by video frame."""
+    return {
+        frame: {k: Placed(p.xy_m, p.box) for k, p in players.items() if p.on_court}
+        for frame, _, players in read_positions(path)
+    }
 
 
 def _read_ball(
     path: Path, court: Path, tracks: Path, play: Play | None
 ) -> tuple[dict, float, str]:
-    from padelcam.ball.detect import read_candidates
-    from padelcam.ball.foreign import rejector
-    from padelcam.ball.track import ball_track
-
-    header, rows = read_candidates(path)
+    header, rows = read_ball(path)
     fps = header["fps"]
     frames = [r[0] for r in rows]
     reject = rejector(header, rows, court, tracks, play)

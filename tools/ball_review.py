@@ -50,9 +50,9 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from ball_labeler import Reader, load_labels, save_labels
 
-from padelcam import video
-from padelcam.ball import detect, track
-from padelcam.ball.carried import holder, load_boxes
+from padelcam import files, video
+from padelcam.ball import track
+from padelcam.ball.carried import holder
 from padelcam.ball.evaluate import RADIUS_PX
 from padelcam.ball.reject import rejector
 
@@ -147,10 +147,10 @@ def main() -> int:
     labels = load_labels(args.labels)
     orig = load_labels(backup)
     info = video.probe(args.video)
-    header, rows = detect.read_candidates(args.ball)
+    header, rows = files.read_ball(args.ball)
     fps = header["fps"]
     frames = [r[0] for r in rows]
-    boxes = load_boxes(args.tracks)
+    boxes = files.read_boxes(args.tracks)
     print("tracking ...", flush=True)
     reject = rejector(fps, args.court, args.tracks, frames)
     points = track.ball_track([r[2] for r in rows], fps, reject)

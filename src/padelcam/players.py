@@ -42,7 +42,7 @@ tracks while tuning. In order:
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -52,6 +52,7 @@ from padelcam.config import PlayersConfig
 from padelcam.court import Homography
 from padelcam.cuts import frame_starts
 from padelcam.detect.base import Track
+from padelcam.files import Position
 from padelcam.lens import Lens
 
 SHORT_BOX = 0.9  # a cut box must be under this fraction of the known height
@@ -433,22 +434,17 @@ def assign(
     return out, roster, geo
 
 
-def write_positions(path, rows, assigned) -> None:
-    """`padelcam players --positions`: per frame, each player's track, feet
-    in metres, box, how the feet were found and whether on the court.
-    `rows` are (frame, t, tracks) as read from the tracks file."""
-    import json
-
-    with open(path, "w") as f:
-        for (index, t_s, _), a in zip(rows, assigned, strict=True):
-            players = {
-                k: {
-                    "track": c.track.id,
-                    "xy_m": [round(v, 2) for v in c.xy_m],
-                    "box": c.track.xyxy,
-                    "hidden": c.foot.hidden,
-                    "on_court": c.inside,
-                }
+def positions(rows, assigned) -> Iterator[tuple[int, float, dict[str, Position]]]:
+    """What `padelcam players --positions` writes (padelcam.files): per
+    frame, each player's track, feet in metres, box, how the feet were
+    found and whether on the court. `rows` are (frame, t, tracks) as read
+    from the tracks file."""
+    for (index, t_s, _), a in zip(rows, assigned, strict=True):
+        yield (
+            index,
+            t_s,
+            {
+                k: Position(c.track.id, c.xy_m, c.track.xyxy, c.foot.hidden, c.inside)
                 for k, c in a.items()
-            }
-            f.write(json.dumps({"frame": index, "t": t_s, "players": players}) + "\n")
+            },
+        )

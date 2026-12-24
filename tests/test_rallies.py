@@ -4,27 +4,12 @@ from padelcam import hits, pose, rallies
 from padelcam.ball import events
 from padelcam.ball.events import Event
 from padelcam.ball.track import BallPoint
+from padelcam.files import Player
 
 
 def cand(t, near=True):
-    p = hits.Player("P1" if near else "P3", (0, 0, 10, 100), near)
+    p = Player("P1" if near else "P3", (0, 0, 10, 100), near)
     return hits.HitCandidate(Event(round(t * 25), 0.0, 0.0, None, None), 0, t, p, {})
-
-
-def test_window_means_over_finite_samples():
-    a = np.array([1.0, np.nan, 3.0, 5.0])
-    w = rallies.window(a, -1, 0)
-    np.testing.assert_allclose(w, [1.0, 1.0, 3.0, 4.0])
-    assert np.isnan(rallies.window(a, 1, 1)[3])  # nothing after the end
-
-
-def test_segments_bridge_short_dips_and_drop_short_stretches():
-    t = np.arange(0, 20, 0.25)
-    lo = np.full(len(t), -5.0)
-    lo[(t >= 2) & (t < 5)] = 2  # a stretch with a dip at 5.0-5.25
-    lo[(t >= 5.25) & (t < 8)] = 2
-    lo[(t >= 12) & (t < 12.5)] = 2  # too short
-    assert rallies.segments(t, lo) == [(2.0, 8.0)]
 
 
 def test_rallies_take_hits_in_play_and_end_after_the_last():
@@ -112,16 +97,6 @@ def test_net_stop_needs_the_ball_to_stay_at_the_net():
     )
 
 
-def test_features_have_names_and_rows_per_sample():
-    n = 40
-    K = np.random.default_rng(0).uniform(0, 100, (n, 4, 17, 3)).astype(np.float32)
-    B = np.tile(np.array([0, 0, 50, 100], np.float32), (n, 4, 1))
-    XY = np.tile(np.array([5.0, 3.0], np.float32), (n, 4, 1))
-    p = pose.Poses(np.arange(n) * 0.25, np.arange(n), K, B, XY, 0.25)
-    X, names = rallies.features(p)
-    assert X.shape == (n, len(names)) and len(set(names)) == len(names)
-
-
 def test_score_against_labels(tmp_path):
     f = tmp_path / "labels.csv"
     f.write_text(
@@ -157,7 +132,7 @@ def _serve(near, path, fps=25.0):
     """A server with the box (0, 0)-(10, 100), elbows at y 45, hitting
     at frame 0; `path`: the ball (x, y) in the frames after. Whether
     the ball flew off like a serve."""
-    p = hits.Player("P1" if near else "P3", (0, 0, 10, 100), near)
+    p = Player("P1" if near else "P3", (0, 0, 10, 100), near)
     c = hits.HitCandidate(
         Event(0, 5.0, 40.0, None, None), 0, 0.0, p, {"formation": 1.0}
     )
