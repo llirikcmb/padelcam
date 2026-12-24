@@ -5,18 +5,11 @@ match by analysing the video of the camera already above the court, so
 that after the game each player gets a report with their numbers, the
 match without the dead time and a reel of the best rallies.
 
-Match analysis from one fixed padel-court camera, offline: who the four
-players are and where they move, where the ball is, every shot and
-every rally, and from that a match report, the match without the dead
-time and a highlights reel. A worked case in sports video analytics: a
-club's brief ([docs/requirements.md](docs/requirements.md)), solved and
-measured against it.
-
-It is built and measured on public YouTube recordings of padel matches,
-each filmed by one fixed club camera and named by a letter. The brief
-gives two, A to build on and C to accept on; we found more ourselves to
-train and test better: C2 (the court next to C's, at the same club) and
-D (a club the program never saw, for the final check).
+A worked case in sports video analytics: a club's brief
+([docs/requirements.md](docs/requirements.md)), solved and measured
+against it. The matches are public YouTube recordings from club
+cameras, named by letters: A and C come with the brief, the others we
+found ourselves ([Footage and licences](#footage-and-licences)).
 
 ![Highlights in the data view](docs/media/serious.gif)
 
