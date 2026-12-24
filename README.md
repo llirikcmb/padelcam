@@ -119,6 +119,12 @@ make calibrate fit MATCH=my_match   # click court points on a still, then fit th
 make analyse MATCH=my_match         # every stage and the report on the whole recording
 ```
 
+The calibration window says which court point to click next and shows
+it on a map of the court. Space skips a point the camera does not see,
+a right click undoes the last one, a placed point can be dragged; four
+points are enough, roughly placed, and Enter saves. The fit then lines
+them up with the court's own lines.
+
 The results land in `data/report/my_match_0/`, the same files as above.
 The recording's own sound is used if it has any.
 
