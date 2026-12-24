@@ -4,6 +4,11 @@ ball was in play, the shots, and per player: shots, rallies, distance
 covered in play, how far from the net they played, and a heatmap of where
 they stood.
 
+The heatmap shows a player's own half: the pairs change ends during a
+match, so a rally a player spent on the far half is turned round the
+court's centre onto the near one. Each map is then seen from behind the
+player, net at the top, their left on the left.
+
 Distance is summed over the rallies only, from the feet positions
 smoothed over a few frames; a step faster than a sprint is a tracking
 jump, not running, and is left out.
@@ -122,28 +127,46 @@ def player_stats(b: Booking) -> list[PlayerStats]:
     return out
 
 
+def own_half(rows):
+    """`rows` (t, x, y, rally) with every rally the player spent mostly on
+    the far half turned round the court's centre onto the near half."""
+    far = {}
+    for _, _, y, r in rows:
+        far.setdefault(r, []).append(y < court.NET_Y)
+    turn = {r: np.mean(f) > 0.5 for r, f in far.items()}
+    return [
+        (t, court.WIDTH_M - x, court.LENGTH_M - y, r) if turn[r] else (t, x, y, r)
+        for t, x, y, r in rows
+    ]
+
+
 def heatmap(rows, colour) -> np.ndarray:
-    """A top-down court (BGR) with where a player stood in play, from the
-    court's own blue (never) up to the player's colour (most)."""
-    nx, ny = round(court.WIDTH_M / CELL_M), round(court.LENGTH_M / CELL_M)
+    """The near half from above (BGR), net at the top, with where a player
+    stood in play (`own_half` rows), from the court's own blue (never) up
+    to the player's colour (most). Moments on the other half are left out."""
+    nx = round(court.WIDTH_M / CELL_M)
+    ny = round((court.LENGTH_M - court.NET_Y) / CELL_M)
     grid = np.zeros((ny, nx), np.float32)
     for _, x, y, _ in rows:
-        i, j = int(y / CELL_M), int(x / CELL_M)
-        if 0 <= i < ny and 0 <= j < nx:
+        i, j = int((y - court.NET_Y) / CELL_M), int(x / CELL_M)
+        if y >= court.NET_Y and 0 <= i < ny and 0 <= j < nx:
             grid[i, j] += 1
     grid = cv2.GaussianBlur(grid, (0, 0), BLUR_M / CELL_M)
     if grid.max() > 0:
         grid /= grid.max()
     s, m = MAP_PX_PER_M, 10
-    w, h = round(court.WIDTH_M * s), round(court.LENGTH_M * s)
+    w, h = round(court.WIDTH_M * s), round((court.LENGTH_M - court.NET_Y) * s)
     dens = cv2.resize(grid, (w, h), interpolation=cv2.INTER_CUBIC).clip(0, 1) ** 0.8
     base = np.array((92, 52, 20), np.float32)  # dark court blue
     top = np.array(colour, np.float32)
     img = np.full((h + 2 * m, w + 2 * m, 3), (26, 22, 20), np.uint8)
     img[m : m + h, m : m + w] = (base + (top - base) * dens[..., None]).astype(np.uint8)
     for a, b2 in court.LINES.values():
-        pa = (round(m + a[0] * s), round(m + a[1] * s))
-        pb = (round(m + b2[0] * s), round(m + b2[1] * s))
+        ya, yb = max(a[1], court.NET_Y), max(b2[1], court.NET_Y)
+        if ya == yb == court.NET_Y and a[1] < court.NET_Y:
+            continue  # all on the far half
+        pa = (round(m + a[0] * s), round(m + (ya - court.NET_Y) * s))
+        pb = (round(m + b2[0] * s), round(m + (yb - court.NET_Y) * s))
         cv2.line(img, pa, pb, (235, 235, 235), 1, cv2.LINE_AA)
     return img
 
@@ -346,8 +369,9 @@ def html_page(
 
 <h2>Where they played</h2>
 <div class="maps">{figs}</div>
-<p class="sub" style="margin-top:8px">Seen from above, the camera's end at the bottom; the
-brighter, the more of the time in play a player stood there.</p>
+<p class="sub" style="margin-top:8px">Each player on their own half, seen from behind
+them with the net at the top, across the change of ends; the brighter, the more of the time
+in play a player stood there.</p>
 
 <h2>Shots per rally</h2>
 <div class="chart">{_chart(b, set(data["longest"]))}</div>
@@ -374,7 +398,7 @@ def write(b: Booking, out_dir: Path) -> dict:
     players = player_stats(b)
     data = summary(b, players)
     tracks = _tracks(b)
-    maps = {p: _png(heatmap(tracks[p], overlay.PLAYER[p])) for p in PLAYERS}
+    maps = {p: _png(heatmap(own_half(tracks[p]), overlay.PLAYER[p])) for p in PLAYERS}
     (out_dir / "report.json").write_text(json.dumps(data, indent=1) + "\n")
     (out_dir / "report.html").write_text(html_page(b, data, players, maps))
     return data

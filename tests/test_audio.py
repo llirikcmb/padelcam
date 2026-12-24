@@ -22,3 +22,20 @@ def test_clicks_stand_out_and_the_delay_is_found():
     assert f.shape == (len(events), len(audio.FEATURES))
     col = audio.FEATURES.index("click")
     assert f[:, col].min() > quiet[:, col].max()
+
+
+def test_onsets_a_minute_at_a_time_match_one_spectrogram(monkeypatch):
+    from scipy.signal import stft
+
+    x = np.random.default_rng(0).normal(0, 0.1, 30_011).astype(np.float32)
+    f, t, z = stft(
+        x, audio.RATE, nperseg=audio.NPERSEG, noverlap=audio.NPERSEG - audio.HOP
+    )
+    band = (f > audio.BAND_HZ[0]) & (f < audio.BAND_HZ[1])
+    s = np.log1p(np.abs(z[band]) * 100)
+    flux = np.maximum(0.0, np.diff(s, axis=1)).sum(axis=0)
+    monkeypatch.setattr(audio, "CHUNK_FRAMES", 37)  # many chunks
+    o = audio.onsets(x)
+    q1, med, q3 = np.percentile(flux, [25, 50, 75])
+    assert np.allclose(o.t, t[1:])
+    assert np.allclose(o.strength, (flux - med) / (q3 - q1 + 1e-9), atol=1e-4)

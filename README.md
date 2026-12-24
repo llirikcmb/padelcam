@@ -35,13 +35,13 @@ trail, the return counter and a minimap.*
 
 ## What you get
 
-One folder per booking:
+One folder per recording:
 
 - `report.html` (and `report.json`): rallies, how much of the time the
   ball was in play, shots; per player shots, distance covered, how far
   from the net they played and a heatmap of where they stood; shots per
   rally and the longest rallies.
-- `condensed.mp4`: the booking without the dead time between points;
+- `condensed.mp4`: the recording without the dead time between points;
   5 minutes of match A become 2.
 - `highlights.mp4`: the five rallies with the most shots, each after a
   title card, with the players, the ball, the shots and a minimap drawn
@@ -49,12 +49,6 @@ One folder per booking:
 - `rallies.csv`, `hits.csv` for a spreadsheet.
 
 ![The match report](docs/media/report.png)
-
-And for fun, epic mode (`--epic`): an arena announcer calls the rally
-as the returns add up, every other one from a double kill at the third
-to a monster kill at the ninth, in a synthetic voice.
-
-![Epic mode, in the data view](docs/media/epic.gif)
 
 ## Results
 
@@ -91,7 +85,7 @@ recording ──► track ──► players ──┬──► hit-candidates �
 | `hit-candidates` | where the ball changes direction, who is at it, their arm swing, the sound of the ball on the racket |
 | `poses` | every player's pose four times a second |
 | `rallies` | whether the ball is in play, from the players' poses; the hits and the rallies chosen |
-| `report` | the report page and the videos; `--epic` adds the announcer, `--data-view` draws on the rendered court |
+| `report` | the report page and the videos; `--data-view` draws on the rendered court |
 
 Each stage in detail: [docs/pipeline.md](docs/pipeline.md).
 
@@ -114,9 +108,8 @@ rallies.csv        rallies: start, end, how it ended, number of shots
 hits.csv           shots: time, player, side of the net, ball position, rally
 ```
 
-`make report MATCH=match_a START=1500 REPORT_ARGS="--epic"` adds
-`highlights_epic.mp4`; `--data-view` the same reel on the rendered
-court, both together `highlights_epic_data.mp4`.
+`make report MATCH=match_a START=1500 REPORT_ARGS="--data-view"` adds
+`highlights_data.mp4`, the same reel on the rendered court.
 
 On your own recording, filmed from one fixed camera behind the court:
 
@@ -157,10 +150,10 @@ The recording's own sound is used if it has any.
 - The trained models are release files of this repository
   (`make models`). The ball detector is fine-tuned from WASB's tennis
   weights, © 2023 NTT Communications, MIT licence.
-- The GIFs and the report picture above contain no footage: the court
+- The GIF and the report picture above contain no footage: the court
   is rendered from the calibration, the players drawn from their poses.
 - Text in the videos is Noto Sans (SIL Open Font License,
-  `src/padelcam/assets/fonts`). Epic mode's voice lines are a reference
+  `src/padelcam/assets/fonts`). The voice lines in the videos are a reference
   recording of the phrases converted into Kokoro-82M's preset voice
   `am_onyx` with Chatterbox VC (MIT); how, and with what:
   [src/padelcam/assets/epic](src/padelcam/assets/epic/README.md).

@@ -26,6 +26,8 @@ import numpy as np
 
 RATE = 22050
 HOP = 110  # samples: 5 ms
+NPERSEG = 512
+CHUNK_FRAMES = 12000  # a minute of spectrogram at a time
 BAND_HZ = (1000.0, 8000.0)
 LAGS_S = (-0.2, 0.5)  # where the sound's delay is looked for
 LAG_STEP_S = 0.01
@@ -73,15 +75,39 @@ def load(
 
 
 def onsets(x: np.ndarray, rate: int = RATE, start_s: float = 0.0) -> Onsets:
-    """Onset strength every HOP samples; times are start_s + seconds."""
+    """Onset strength every HOP samples; times are start_s + seconds.
+
+    The spectrogram is that of scipy.signal.stft (zero boundary, padded),
+    worked out CHUNK_FRAMES frames at a time: a whole match at once would
+    take several GB."""
     from scipy.signal import stft
 
-    f, t, z = stft(x, rate, nperseg=512, noverlap=512 - HOP)
-    band = (f > BAND_HZ[0]) & (f < BAND_HZ[1])
-    s = np.log1p(np.abs(z[band]) * 100)
-    flux = np.maximum(0.0, np.diff(s, axis=1)).sum(axis=0)
+    half = NPERSEG // 2
+    xp = np.concatenate([np.zeros(half, x.dtype), x, np.zeros(half, x.dtype)])
+    xp = np.concatenate([xp, np.zeros((-(len(xp) - NPERSEG)) % HOP, x.dtype)])
+    n = (len(xp) - NPERSEG) // HOP + 1
+    flux = np.empty(n - 1)
+    prev = None
+    for a in range(0, n, CHUNK_FRAMES):
+        b = min(a + CHUNK_FRAMES, n)
+        f, _, z = stft(
+            xp[a * HOP : (b - 1) * HOP + NPERSEG],
+            rate,
+            nperseg=NPERSEG,
+            noverlap=NPERSEG - HOP,
+            boundary=None,
+            padded=False,
+        )
+        band = (f > BAND_HZ[0]) & (f < BAND_HZ[1])
+        s = np.log1p(np.abs(z[band]) * 100)
+        if prev is not None:
+            s = np.concatenate([prev, s], axis=1)
+        d = np.maximum(0.0, np.diff(s, axis=1)).sum(axis=0)
+        flux[a - (prev is not None) : b - 1] = d
+        prev = s[:, -1:]
+    t = np.arange(1, n) * HOP / rate
     q1, med, q3 = np.percentile(flux, [25, 50, 75])
-    return Onsets(t[1:] + start_s, (flux - med) / (q3 - q1 + 1e-9))
+    return Onsets(t + start_s, (flux - med) / (q3 - q1 + 1e-9))
 
 
 def _peaks(o: Onsets, times: np.ndarray, half_s: float) -> np.ndarray:

@@ -1,6 +1,6 @@
-"""The README's two GIFs, in the data view: the court rendered from the
+"""The README's GIF, in the data view: the court rendered from the
 calibration, the players as their pose skeletons, the ball, the shots.
-No pixel of the recording is in them, so they can be shown in the repo.
+No pixel of the recording is in it, so it can be shown in the repo.
 
 Needs `make demo` (match A, 25:00-30:00) first.
 
@@ -20,7 +20,6 @@ OUT = ROOT / "docs/media"
 # (file, rally, from, to (s of the recording), epic)
 CLIPS = (
     ("serious.gif", 8, 1627.4, 1634.4, False),
-    ("epic.gif", 5, 1573.6, 1581.8, True),
 )
 WIDTH, FPS = 640, 15
 GIF_FILTER = (

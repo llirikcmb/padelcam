@@ -102,3 +102,26 @@ def test_paste_clips_at_the_frame_edges():
     overlay.paste(img, text, 79, 49)
     overlay.paste(img, text, -500, -500)
     assert img.any()
+
+
+def test_heatmap_shows_a_players_own_half_across_the_change_of_ends():
+    # rally 1 on the near half at the left, rally 2 after the change of ends
+    # on the far half at the camera's right: the player's own left again
+    near = [(0.1 * i, 2.0, 17.0, 1) for i in range(10)]
+    far = [(5 + 0.1 * i, 8.0, 3.0, 2) for i in range(10)]
+    far.append((6.0, 8.0, 12.0, 2))  # a step over the net: turned with its rally
+    rows = report.own_half(near + far)
+    assert rows[:10] == near
+    assert all(
+        abs(x - 2.0) < 1e-9 and abs(y - 17.0) < 1e-9 for _, x, y, _ in rows[10:20]
+    )
+    assert rows[20][1:3] == (2.0, 8.0)  # now on the far half: off the map
+    img = report.heatmap(rows, (0, 0, 255))
+    s, m = report.MAP_PX_PER_M, 10
+    assert img.shape[:2] == (
+        round(10 * s) + 2 * m,
+        round(10 * s) + 2 * m,
+    )  # half a court
+    hot = img[m + round((17.0 - 10.0) * s), m + round(2.0 * s)]
+    cold = img[m + round((17.0 - 10.0) * s), m + round(8.0 * s)]
+    assert hot[2] > cold[2] + 100  # all of it at the player's left
