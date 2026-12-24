@@ -106,12 +106,12 @@ def mean(descs: list[np.ndarray]) -> np.ndarray:
     return m.astype(np.float32)
 
 
-def encode(d: np.ndarray) -> list[int]:
-    """Compact form: each bin in 0..255 (as the tracks sidecar stores it)."""
-    return [int(v) for v in np.round(d * 255)]
+def encode(d: np.ndarray) -> np.ndarray:
+    """Compact form, as the tracks sidecar stores it: each bin a byte, 0..255."""
+    return np.round(d * 255).astype(np.uint8)
 
 
-def decode(v: list[int]) -> np.ndarray:
+def decode(v: np.ndarray) -> np.ndarray:
     """The descriptor back from its compact form (`encode`)."""
     d = np.asarray(v, np.float32) / 255
     for k in range(len(PARTS)):

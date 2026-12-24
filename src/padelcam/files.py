@@ -71,7 +71,7 @@ def write_tracks(
                 if t.desc is not None:
                     frames.append(index)
                     ids.append(t.id)
-                    descs.append(np.round(t.desc * 255).astype(np.uint8))
+                    descs.append(appearance.encode(t.desc))
     if descs:
         np.savez_compressed(
             tracks_sidecar(path),
@@ -104,7 +104,7 @@ def read_tracks(path: Path | str) -> tuple[dict, list[tuple[int, float, list[Tra
                         label,
                         conf,
                         (x1, y1, x2, y2),
-                        None if d is None else appearance.decode(d.tolist()),
+                        None if d is None else appearance.decode(d),
                     )
                 )
             rows.append((r["frame"], r["t"], tracks))
