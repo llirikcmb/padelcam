@@ -157,8 +157,8 @@ The recording's own sound is used if it has any.
 - The GIF and the report picture above contain no footage: the court
   is rendered from the calibration, the players drawn from their poses.
 - Text in the videos is Noto Sans (SIL Open Font License,
-  `src/padelcam/assets/fonts`). The voice lines in the videos are a reference
-  recording of the phrases converted into Kokoro-82M's preset voice
-  `am_onyx` with Chatterbox VC (MIT); how, and with what:
+  `src/padelcam/assets/fonts`). The voice lines in the videos are synthetic:
+  Kokoro-82M's preset voice `am_onyx`, given the intonation of a guide
+  take of the phrases with Chatterbox VC (MIT); how, and with what:
   [src/padelcam/assets/epic](src/padelcam/assets/epic/README.md).
 - The code is AGPL-3.0, because it builds on Ultralytics.

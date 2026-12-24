@@ -174,10 +174,9 @@ Two options give a second highlights reel:
 - `--epic`: captions and an announcer at every other return from the
   third (3 Double kill, 5 Triple, 7 Mega, 9 Monster, 11 Rampage, 13
   Unstoppable, 15 Godlike). The voice lines are kept in
-  `src/padelcam/assets/epic`: a reference recording of the phrases,
-  converted into Kokoro-82M's preset voice `am_onyx` with Chatterbox VC,
-  the original's loudness contour put back and the "M-M-M-" stutter
-  rebuilt (`scripts/voice_reference.py`, `scripts/epic_voice.py`).
+  `src/padelcam/assets/epic`: Kokoro-82M's preset voice `am_onyx`,
+  given the intonation and loudness contour of a guide take of the
+  phrases with Chatterbox VC, and the "M-M-M-" stutter built (`scripts/voice_reference.py`, `scripts/epic_voice.py`).
 - `--data-view`: everything drawn on the court and hall rendered from
   the calibration through the camera model and lens (floor, lines,
   glass, net) instead of the recording, the players as their pose

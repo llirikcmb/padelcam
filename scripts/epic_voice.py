@@ -2,24 +2,24 @@
 # requires-python = ">=3.10,<3.13"
 # dependencies = ["chatterbox-tts", "demucs", "soundfile", "numpy", "setuptools<81"]
 # ///
-"""Make epic mode's announcer lines (padelcam.output.epic) from a reference
-recording of the phrases, in a synthetic voice.
+"""Make epic mode's announcer lines (padelcam.output.epic) in a synthetic
+voice, with the intonation of a guide take of the phrases.
 
-For each line: cut it from the reference recording; for some, keep the
-voice alone (Demucs, MIT) to lose the recording's echo; convert it into
+For each line: cut it from the guide take; for some, keep the voice
+alone (Demucs, MIT) to lose the room's echo; convert it into
 the voice of scripts/voice_reference.py (Chatterbox VC, MIT, which also
 marks its output with Resemble's inaudible Perth watermark); give it back
-the loudness contour of the original, which the conversion flattens;
+the loudness contour of the guide take, which the conversion flattens;
 build a fast "M-M-M-" stutter where asked (the conversion smears fast
 repeats, so one clean syllable is converted and repeated); then a lower
 pitch, an arena echo, and peak normalisation. Results go to
 src/padelcam/assets/epic, and the pipeline only reads them.
 
     uv run scripts/voice_reference.py data/voice/onyx_ref.wav
-    uv run scripts/epic_voice.py REFERENCE --voice data/voice/onyx_ref.wav
+    uv run scripts/epic_voice.py GUIDE --voice data/voice/onyx_ref.wav
 
-The cut times fit the reference recording the stored lines were made
-from; another recording needs its own. Chatterbox samples at random:
+The cut times fit the guide take the stored lines were made from;
+another take needs its own. Chatterbox samples at random:
 the seed fixes a run, but the stored lines came from earlier runs and
 were chosen by ear, so a new run sounds alike, not the same.
 """
@@ -42,7 +42,7 @@ PEAK_DB = -1.0
 
 @dataclass(frozen=True)
 class Line:
-    """Where a line is in the reference recording and how it is made."""
+    """Where a line is in the guide take and how it is made."""
 
     start: float  # seconds
     end: float
@@ -108,11 +108,11 @@ def envelope(x: np.ndarray, win: int = 240) -> np.ndarray:
     return np.sqrt(np.convolve(x * x, np.ones(win) / win, "same")) + 1e-5
 
 
-def contour(converted: np.ndarray, original: np.ndarray) -> np.ndarray:
-    """The converted line with the original's loudness contour: up to
-    +12 dB where the original is louder, down to -6 dB, smoothed 20 ms."""
-    n = min(len(converted), len(original))
-    a, b = envelope(original[:n]), envelope(converted[:n])
+def contour(converted: np.ndarray, guide: np.ndarray) -> np.ndarray:
+    """The converted line with the guide's loudness contour: up to
+    +12 dB where the guide is louder, down to -6 dB, smoothed 20 ms."""
+    n = min(len(converted), len(guide))
+    a, b = envelope(guide[:n]), envelope(converted[:n])
     gain = np.clip((a / a.max()) / (b / b.max()), 0.5, 4.0)
     gain = np.convolve(gain, np.ones(480) / 480, "same")
     return converted[:n] * gain
@@ -137,7 +137,7 @@ def arena(x: np.ndarray) -> np.ndarray:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("reference", type=Path, help="the recording of the phrases")
+    ap.add_argument("guide", type=Path, help="the guide take of the phrases")
     ap.add_argument(
         "--voice", type=Path, required=True, help="voice_reference.py output"
     )
@@ -150,25 +150,23 @@ def main() -> None:
     from chatterbox.vc import ChatterboxVC
 
     lines = {k: v for k, v in LINES.items() if not args.only or k in args.only}
-    whole = ffmpeg(["-i", str(args.reference), "-vn"])
+    whole = ffmpeg(["-i", str(args.guide), "-vn"])
     voice = (
-        separate_voice(args.reference)
-        if any(v.separate for v in lines.values())
-        else None
+        separate_voice(args.guide) if any(v.separate for v in lines.values()) else None
     )
     device = "cuda" if torch.cuda.is_available() else "cpu"
     vc = ChatterboxVC.from_pretrained(device)
     args.out.mkdir(parents=True, exist_ok=True)
     tmp = args.out / "_line.wav"
     for slug, line in lines.items():
-        original = cut(voice if line.separate else whole, line)
-        sf.write(tmp, original, SR)
+        take = cut(voice if line.separate else whole, line)
+        sf.write(tmp, take, SR)
         torch.manual_seed(line.seed)
         converted = vc.generate(audio=str(tmp), target_voice_path=str(args.voice))
         converted = converted.squeeze(0).cpu().numpy()
         if vc.sr != SR:
             converted = ffmpeg(["-af", f"aresample={SR}"], converted)
-        x = contour(converted, original)
+        x = contour(converted, take)
         if line.stutter:
             x = stutter(x, *line.stutter)
         out = args.out / f"{slug}.ogg"
