@@ -2,8 +2,9 @@
 
 Every stage writes its result to a file under data/<stage>/ and later
 stages read it back; the format of each file lives here, so a reader
-never has its own idea of it. JSON lines files open with a header line
-(`{"header": {...}}`), then one line per processed frame.
+never has its own idea of it. The JSON lines files hold one line per
+processed frame; those of tracks and ball candidates open with a header
+line (`{"header": {...}}`).
 
 - tracks (`padelcam track`): people's boxes per frame, and a sidecar
   `<tracks>.app.npz` with what each confident box looks like.
@@ -184,9 +185,8 @@ class Position:
     track: int
     xy_m: tuple[float, float]  # feet, court metres
     box: tuple[float, float, float, float]  # pixels
-    hidden: (
-        str | None
-    )  # why the feet were extrapolated (padelcam.people.players), or None
+    # why the feet were extrapolated (padelcam.people.players), or None
+    hidden: str | None
     on_court: bool
 
 
@@ -245,7 +245,7 @@ class Player:
     box: tuple[float, float, float, float]
     near: bool  # on the camera's half
     xy: tuple[float, float] = (0.0, 0.0)  # court metres
-    off: bool = False  # out of the picture at a side edge (see hits.fill_edges)
+    off: bool = False  # out of the picture at a side (play.hits.fill_edges)
 
 
 def read_players(path: Path | str) -> dict[int, list[Player]]:

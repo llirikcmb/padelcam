@@ -5,17 +5,19 @@ lines into arcs (match A's near service line sags by 60 px over the frame
 width). A homography assumes straight lines, so the pipeline works in
 *undistorted* pixel coordinates: every raw pixel (a clicked corner, a foot
 point, the ball) goes through `Lens.undistort` first, and anything drawn on
-the raw frame goes back through `Lens.distort`. No image is ever remapped
-in the pipeline; only the editor and the debug overlay do that for show.
+the raw frame goes back through `Lens.distort`. No image is ever
+remapped: the editor and the debug video draw the court lines through
+`Lens.distort` onto the raw frame.
 
-The model (Fitzgibbon's division model) with the distortion centre at the
-frame centre and `f` = frame width as the normalising scale:
+The model (Fitzgibbon's division model) around a distortion centre (the
+frame centre unless a calibration fits it) with `f` = frame width as the
+normalising scale:
 
-    x_u = x_d / (1 + k1 r^2 + k2 r^4),   r = |x_d| / f
+    x_u = x_d / (1 + k1 r^2 + k2 r^4),   r = |x_d| / f,   x_d from the centre
 
-`Lens.fit` finds k1, k2 from samples along lines known to be straight on
-the floor (the service line, the centre line, the floor edge at the glass)
-by making them as straight as possible after undistortion. A lens with no
+The pipeline fits k1, k2 together with the homography, from the court's
+own lines (padelcam.geometry.calib). `Lens.fit` is the lens alone: k1, k2
+that make given lines straight after undistortion. A lens with no
 distortion is `Lens.none()`, which keeps everything else identical.
 """
 

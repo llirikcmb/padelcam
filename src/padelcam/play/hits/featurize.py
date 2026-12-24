@@ -50,7 +50,7 @@ FEATURES = [
     "turn",  # |v_out - v_in| / max(|v_in|, |v_out|)
     "away_out",  # after: share of the motion away from the hitter's side
     "towards_in",  # before: share coming at the hitter's side
-    "approach",  # distance to the box centre, box heights / s, before
+    "approach",  # distance to the upper body, box heights / s, before
     "recede",  # and after
     "dribble",  # 1 if a vertical bounce at the same player came shortly before
     "pause",  # seconds since the previous event (capped)
@@ -98,8 +98,9 @@ def _vertical(e: Event) -> bool:
 
 
 def _rate(track, k, step, box, fps) -> float:
-    """Change of the ball's distance to the box centre, box heights per
-    second, over SLOPE_S on one side of k (0 if too few points)."""
+    """Change of the ball's distance to the player's upper body (the box
+    centre across, 0.35 of the way down), box heights per second, over
+    SLOPE_S on one side of k (0 if too few points)."""
     x1, y1, x2, y2 = box
     h = y2 - y1
     cx, cy = (x1 + x2) / 2, y1 + 0.35 * h

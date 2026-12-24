@@ -6,8 +6,8 @@ DOUBLE KILL, 5 a TRIPLE KILL, 7 a MEGA KILL, 9 a MONSTER KILL, and the
 rare long rallies go on to RAMPAGE (11), UNSTOPPABLE (13) and GODLIKE
 (15). Each call comes once per rally, at the return that reaches it.
 
-The voice lines are small sound files next to this module, in a
-synthetic voice (assets/epic/README.md says how they were made). Without
+The voice lines are small sound files in the package's assets/epic,
+in a synthetic voice (its README.md says how they were made). Without
 them the captions still show, silently.
 """
 

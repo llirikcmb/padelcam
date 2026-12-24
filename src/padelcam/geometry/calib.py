@@ -24,8 +24,9 @@ homography together:
 The result is handed back as named points (`KNOWN_POINTS` projected through
 the model, those inside the frame) plus the lens, so the editor and the
 pipeline see an ordinary calibration. The per-feature RMS is the quality
-report; the same measurement on a later frame with the model held fixed
-(`measure`) is the drift check.
+report; the same measurement (`sample`, `residuals`) on clean plates
+later in the recording, with the model held fixed, is the drift check
+(`padelcam drift`).
 """
 
 from __future__ import annotations

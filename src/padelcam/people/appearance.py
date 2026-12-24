@@ -107,7 +107,7 @@ def mean(descs: list[np.ndarray]) -> np.ndarray:
 
 
 def encode(d: np.ndarray) -> list[int]:
-    """Compact form for JSON: each bin in 0..255."""
+    """Compact form: each bin in 0..255 (as the tracks sidecar stores it)."""
     return [int(v) for v in np.round(d * 255)]
 
 

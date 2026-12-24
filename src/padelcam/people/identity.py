@@ -45,8 +45,10 @@ whole recording in view:
    near and one far, after the teams change ends; the serve rules settle
    partners, even in identical kits, from the next serve back to the
    moment the two stood together. At most four labelled
-   segments are alive at once, so dynamic programming over time with the
-   labels of the alive segments as the state solves it exactly.
+   segments are alive at once, so one sweep through time solves it, with
+   the labels of the alive segments, what the serves left to remember
+   and where each free label was last seen as the state; the BEAM
+   cheapest partial labellings are kept at every step.
 4. Models are re-estimated from the new labels and the labelling is run
    again, a few rounds. Last, the labels are renamed by the permutation
    that agrees most with the roster, so names stay as the roster gave them.
@@ -533,7 +535,7 @@ class LabelCosts:
         what to remember of it; `recent`: the last serve was within
         GAME_GAP_S."""
         team = self.team
-        if team is None:  # who plays with whom is not known: nothing to hold to
+        if team is None:  # no pairs known (label_segments then asks no serves)
             return 0.0, memory
         label_of = dict(on)
         who = {role: label_of.get(sid, DROP) for role, sid in roles.items()}

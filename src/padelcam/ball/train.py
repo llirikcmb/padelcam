@@ -47,8 +47,9 @@ W, H = wasb.INPUT_WH
 
 
 def cache_frames(path: Path, start_s: float, end_s: float, step: int, out: Path):
-    """Decode every `step`-th frame into out/frames.u8 (N, H, W, 3 RGB) and
-    out/index.json (frame numbers, frame size); reused if present."""
+    """Decode every `step`-th frame into out/frames.npy (N, H, W, 3 RGB,
+    uint8, read back memory-mapped) and out/index.json (frame numbers,
+    frame size); reused if present."""
     out.mkdir(parents=True, exist_ok=True)
     meta = out / "index.json"
     if meta.exists():

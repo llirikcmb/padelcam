@@ -78,7 +78,7 @@ class Score:
 
     visible: int = 0  # vis 1 frames
     found: int = 0  # of those, a ball within the radius
-    reported: int = 0  # balls reported on vis 0/1 frames
+    reported: int = 0  # balls reported on frames not left out (but at a still ball)
     false: int = 0  # of those, not within the radius of a labelled ball
     errors: list[float] = field(default_factory=list)  # px, of the found ones
 

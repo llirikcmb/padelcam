@@ -125,7 +125,7 @@ def fit_path(cam: Camera, t: np.ndarray, uv: np.ndarray) -> tuple[np.ndarray, fl
             residuals, np.r_[p0, (p1 - p0) / span], jac=jac, method="lm", max_nfev=200
         )
         fits.append((float(np.sqrt(np.mean(s.fun**2))), s.x))
-    rms, x = min(fits, key=lambda f: f[0])  # the first of equals, as before
+    rms, x = min(fits, key=lambda f: f[0])  # of equal fits, the first
     P = path(x)
     P[:, 2] *= -1
     return P, rms

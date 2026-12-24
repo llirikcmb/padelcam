@@ -33,9 +33,9 @@ class LensModel(BaseModel):
 
 
 class CourtConfig(BaseModel):
-    # Which recording the still came from and its frame size (width, height).
     """One camera's calibration: clicked court points, lens model and the fit report."""
 
+    # Which recording the still came from and its frame size (width, height).
     source: str
     frame_size: tuple[int, int]
     # Named image points of court.KNOWN_POINTS, in *raw* pixels of the full

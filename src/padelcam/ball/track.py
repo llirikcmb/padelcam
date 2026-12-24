@@ -5,19 +5,22 @@
    smooth flight. It breaks where the ball changes direction (a hit, a
    bounce, the glass) or vanishes for more than MAX_GAP_S; that is fine,
    the next tracklet starts there.
-2. Choice. There is one ball in play, so the ball track is the set of
-   non-overlapping tracklets with the largest total weight (weighted
-   interval scheduling, exact). A tracklet weighs the sum over its points
-   of (peak - PEAK_BIAS): a long confident flight beats a flicker, and a
-   run of weak peaks below the bias weighs nothing. Tracklets shorter than
-   MIN_POINTS and still ones (a ball lying on the floor, a lamp) are left
-   out; "still" is an extent under STILL_PX over the whole tracklet.
+2. Choice. There is one ball in play, so each frame has at most one
+   tracklet, chosen by one pass over the frames (Viterbi, `choose`): a
+   point earns its peak - PEAK_BIAS, so a long confident flight beats a
+   flicker; entering or leaving a tracklet in its middle costs CUT_COST,
+   so whole tracklets are taken where they do not compete, and where two
+   overlap the ball goes to the stronger one frame by frame. Tracklets
+   shorter than MIN_POINTS, still ones (a ball lying on the floor, a
+   lamp; "still" is an extent under STILL_PX over the whole tracklet)
+   and those that weigh nothing (the sum of peak - PEAK_BIAS) are left
+   out.
 3. Gaps. A gap shorter than MAX_FILL_S is filled only where the ball
    plainly flew through it: a quadratic in time through up to FILL_SIDE
    seen points on each side must fit them within FILL_RMS_PX. A hit, a
    bounce or a switch to another ball in the gap bends the path and
-   leaves it empty, since a straight line across it puts the ball where
-   it never was. Filled points are marked as such.
+   leaves it empty, since filling it would put the ball where it never
+   was. Filled points are marked as such.
 
 The choice never goes straight from one tracklet to another faster than
 MAX_JUMP_PX a frame: no ball flies that fast, and such a jump was the
@@ -259,7 +262,8 @@ def ball_track(
     reject: Callable[[Tracklet], bool] | None = None,
 ) -> list[BallPoint | None]:
     """One ball position (or None) per frame. `reject` drops tracklets
-    before the choice (padelcam.ball.flight: balls of another court)."""
+    before the choice (padelcam.ball.reject, padelcam.ball.foreign: balls
+    of other courts, reflections, balls carried)."""
     tracks = tracklets(cands, fps)
     if reject is not None:
         tracks = [t for t in tracks if not (_eligible(t) and reject(t))]
@@ -327,8 +331,8 @@ def xy_at(track: Sequence[BallPoint | None], ks) -> np.ndarray:
 
 
 def _fill(out: list[BallPoint | None], max_fill: int) -> None:
-    """Fill in short gaps where the ball plainly flew straight through (see the module
-    text)."""
+    """Fill in short gaps where one smooth arc runs through the points
+    either side (see the module text)."""
     seen = [i for i, p in enumerate(out) if p is not None]
     for k, (a, b) in enumerate(itertools.pairwise(seen)):
         if not 1 < b - a <= max_fill:

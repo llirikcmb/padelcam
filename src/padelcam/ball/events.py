@@ -61,7 +61,7 @@ class Event:
     y: float
     v_in: tuple[float, float] | None  # px per frame, before the event
     v_out: tuple[float, float] | None  # after it
-    kind: str = CORNER  # what found it: CORNER, GAP, START, END (or hits.UNSEEN)
+    kind: str = CORNER  # what found it: CORNER, GAP, START, END (or play.hits.UNSEEN)
 
 
 def _runs(track: list[Point | None], fps: float) -> list[list[int]]:
@@ -222,7 +222,8 @@ def events(track: list[Point | None], fps: float) -> list[Event]:
 def net_stops(track, times, ground, fps: float) -> list[float]:
     """Times the ball meets the net and stays there: a break in its path
     within NET_BAND_M of the net line, over the court, with every point
-    of the next NET_SETTLE_S within NET_STAY_M of it (or none: it fell).
+    of the track (seen or filled) in the next NET_SETTLE_S within
+    NET_STAY_M of the net line (or none: it fell).
     `ground(xy_px)` maps image pixels to court metres."""
     seen = [(times[k], p) for k, p in enumerate(track) if p is not None]
     if not seen:

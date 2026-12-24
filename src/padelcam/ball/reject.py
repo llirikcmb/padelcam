@@ -23,9 +23,9 @@ def rejector(
     at hand: with the court calibration, balls of other courts (a 3D
     flight outside our walls, or too faint for as near as they would have
     to be) and reflections in the glass (see-through where our ball would
-    be near); with the players' tracks (`padelcam track` output; frames maps
-    the tracker's frame indices to video frames), balls carried by a
-    player. None if neither is given."""
+    be near); with the players' tracks (`padelcam track` output; `frames`
+    gives the video frame of each frame index of the ball candidates),
+    balls carried by a player. None if neither is given."""
     tests: list[Callable[[Tracklet], bool]] = []
     if court is not None:
         cam = Camera.from_court(config.load(court))

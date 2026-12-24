@@ -81,7 +81,7 @@ class Homography:
 
     Pixels on this side of the lens model are undistorted ones; callers
     that hold raw pixels pass them through `Lens.undistort` first (the
-    config's `calibration()` does that for the clicked points).
+    config's `homography()` does that for the clicked points).
     """
 
     H: np.ndarray

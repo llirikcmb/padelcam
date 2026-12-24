@@ -244,7 +244,7 @@ def _frames_at(path: Path | str, wanted: list[int]) -> Iterator[tuple[int, np.nd
 
 
 def still(path: Path | str, at_s: float) -> np.ndarray:
-    """One frame at `at_s` seconds, for the calibration editor."""
+    """One frame at `at_s` seconds (the calibration editor, clean plates)."""
     for fr in frames(path, start_s=at_s):
         return fr.image
     raise ValueError(f"no frame at {at_s} s in {path}")
