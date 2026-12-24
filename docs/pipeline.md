@@ -25,7 +25,9 @@ its own, writing the same files they write alone. `make stages` runs
 files are written and read in one place, `padelcam.files`.
 
 The code is layered as the stages are; a package imports only the ones
-above it in this list (and `config`, `files`, `trees`, shared by all):
+above it in this list, and `config`, `files`, `trees`, shared by all.
+Those three sit low themselves: `config` imports only `geometry`,
+`files` only `geometry` and `people`, `trees` nothing of ours.
 
 | package | what |
 |---|---|
