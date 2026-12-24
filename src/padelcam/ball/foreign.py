@@ -60,11 +60,11 @@ from padelcam import config
 from padelcam.ball import flight
 from padelcam.ball.reject import rejector as court_rejector
 from padelcam.ball.track import Tracklet, tracklets
-from padelcam.camera import Camera
-from padelcam.court import LENGTH_M, NET_Y, WIDTH_M
 from padelcam.files import Box, read_boxes
-from padelcam.inplay import Play
-from padelcam.pose import WRISTS
+from padelcam.geometry.camera import Camera
+from padelcam.geometry.court import LENGTH_M, NET_Y, WIDTH_M
+from padelcam.people.inplay import Play
+from padelcam.people.pose import WRISTS
 
 OUTLINE_PX = 15.0  # our court's side walls are widened by this in the picture
 WEAK_EXTENT_PX = 100.0

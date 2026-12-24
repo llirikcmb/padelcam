@@ -2,7 +2,7 @@ import itertools
 
 import numpy as np
 
-from padelcam import cuts
+from padelcam.media import cuts
 
 RNG = np.random.default_rng(0)
 HALL = RNG.integers(60, 200, (270, 480)).astype(np.int16)  # textured, fixed

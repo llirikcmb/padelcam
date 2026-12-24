@@ -1,9 +1,10 @@
 """Schema of court_<match>.json: one calibration per camera.
 
 Written by tools/court_editor.py (rough, clicked) and refined by
-`padelcam fit-court` (padelcam.calib); read by the pipeline. Pixels refer to the
-full frame of the recording the still was taken from; `frame_size` is kept
-so a recording of another size is refused instead of silently misplaced.
+`padelcam fit-court` (padelcam.geometry.calib); read by the pipeline.
+Pixels refer to the full frame of the recording the still was taken from;
+`frame_size` is kept so a recording of another size is refused instead of
+silently misplaced.
 """
 
 from __future__ import annotations
@@ -14,13 +15,13 @@ from pathlib import Path
 import numpy as np
 from pydantic import BaseModel, Field, model_validator
 
-from padelcam import court, lens
+from padelcam.geometry import court, lens
 
 Point = tuple[float, float]
 
 
 class LensModel(BaseModel):
-    """Radial distortion of the camera (padelcam.lens), fitted once per
+    """Radial distortion of the camera (padelcam.geometry.lens), fitted once per
     camera from straight floor lines; zero for a camera that needs none."""
 
     k1: float = 0.0
@@ -42,7 +43,7 @@ class CourtConfig(BaseModel):
     lens: LensModel = LensModel()
     # Where the still was taken (seconds into the recording), for the record.
     still_at_s: float | None = None
-    # Player labels P1..P4 may be given names for one booking (with consent).
+    # Player labels P1..P4 may be given names for one recording (with consent).
     names: dict[str, str] = {}
     # Written by `padelcam fit-court`: RMS in px of each court feature
     # against the model on the clean plate, the calibration's quality report.
@@ -83,7 +84,7 @@ def save(cfg: CourtConfig, path: Path | str) -> None:
 class DetectorConfig(BaseModel):
     """The people detector (YOLO)."""
 
-    backend: str = "ultralytics"  # key in padelcam.detect.DETECTORS
+    backend: str = "ultralytics"  # key in padelcam.people.detect.DETECTORS
     # yolo11s: the far players are 80 to 100 px tall and yolo11n loses them
     # about twice as often (measured on match A, docs/measurements.md).
     model: str = "models/yolo11s.pt"  # `make models` downloads it
@@ -101,7 +102,7 @@ class DetectorConfig(BaseModel):
 class TrackerConfig(BaseModel):
     """ByteTrack settings."""
 
-    backend: str = "bytetrack"  # key in padelcam.detect.TRACKERS
+    backend: str = "bytetrack"  # key in padelcam.people.detect.TRACKERS
     track_high_thresh: float = 0.25
     track_low_thresh: float = 0.1
     new_track_thresh: float = 0.25
@@ -111,7 +112,7 @@ class TrackerConfig(BaseModel):
 
 
 class PlayersConfig(BaseModel):
-    """Who counts as a player: see padelcam.players."""
+    """Who counts as a player: see padelcam.people.players."""
 
     # A foot point this far outside the 10 x 20 m court still counts (the
     # box bottom is not exactly the feet). Small on purpose: a corridor with
@@ -168,7 +169,7 @@ class BallConfig(BaseModel):
 
 
 class HitsConfig(BaseModel):
-    """Hits (padelcam.hits)."""
+    """Hits (padelcam.play.hits)."""
 
     pose_weights: str = "models/yolo11s-pose.pt"
     # made by `padelcam hits-train`: a picture-only model and one with sound
@@ -176,7 +177,7 @@ class HitsConfig(BaseModel):
 
 
 class RalliesConfig(BaseModel):
-    """Rallies (padelcam.rallies)."""
+    """Rallies (padelcam.play.rallies)."""
 
     # pose samples this far apart; the in-play model is trained on one step
     step_s: float = Field(default=0.25, gt=0)
@@ -188,7 +189,7 @@ class Settings(BaseModel):
     """Processing settings; `configs/settings.json` overrides the defaults."""
 
     processing_fps: float = Field(default=25.0, gt=0)
-    # people are detected on every n-th processed frame (padelcam.people)
+    # people are detected on every n-th processed frame (padelcam.people.tracking)
     people_every: int = Field(default=2, ge=1)
     detector: DetectorConfig = DetectorConfig()
     tracker: TrackerConfig = TrackerConfig()

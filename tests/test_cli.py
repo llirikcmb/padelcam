@@ -29,8 +29,8 @@ def test_a_camera_command_loads_no_stage(tmp_path):
     code = (
         "import sys; from padelcam import cli; "
         f"cli.main(['probe', '{tmp_path / 'none.mp4'}']); "
-        "print(sorted(m for m in ('padelcam.hits', 'padelcam.rallies', 'torch') "
-        "if m in sys.modules))"
+        "print(sorted(m for m in sys.modules if m in "
+        "('padelcam.play.hits', 'padelcam.play.rallies', 'torch')))"
     )
     out = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True, check=True

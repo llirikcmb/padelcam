@@ -1,6 +1,6 @@
 # Epic mode voice lines
 
-The announcer's lines for `--epic` (padelcam.epic), one file per call:
+The announcer's lines for `--epic` (padelcam.output.epic), one file per call:
 double, triple, mega and monster kill, rampage, unstoppable, godlike.
 
 How they were made, all locally:

@@ -5,8 +5,9 @@ from pathlib import Path
 
 import numpy as np
 
-from padelcam import config, epic, overlay, reel, report, scene
-from padelcam.booking import Booking, Hit, Placed, Rally
+from padelcam import config
+from padelcam.output import epic, overlay, reel, report, scene
+from padelcam.output.recording import Hit, Placed, Rally, Recording
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -15,8 +16,8 @@ def _hit(t: float, player: str = "P1", rally: int = 1) -> Hit:
     return Hit(round(t * 30), t, player, True, (100.0, 100.0), rally)
 
 
-def _booking(rallies, positions=None) -> Booking:
-    return Booking(
+def _recording(rallies, positions=None) -> Recording:
+    return Recording(
         name="t",
         video=Path("x.mp4"),
         sound=None,
@@ -55,7 +56,7 @@ def test_clips_pad_rallies_and_join_overlaps():
     a = Rally(1, 10.0, 15.0, "last hit", [_hit(10.0)])
     b = Rally(2, 16.5, 20.0, "net", [_hit(16.5, rally=2)])
     c = Rally(3, 40.0, 45.0, "last hit", [_hit(40.0, rally=3)])
-    clips = reel.clips(_booking([a, b, c]))
+    clips = reel.clips(_recording([a, b, c]))
     assert [(x.start, x.end) for x in clips] == [(9.0, 21.0), (39.0, 46.0)]
 
 
@@ -64,7 +65,7 @@ def test_best_takes_most_shots_in_played_order():
         Rally(i, 10.0 * i, 10.0 * i + 5, "last hit", [_hit(10.0 * i, rally=i)] * n)
         for i, n in enumerate([3, 7, 1, 5, 7], 1)
     ]
-    assert [r.number for r in reel.best(_booking(rs), 3)] == [2, 4, 5]
+    assert [r.number for r in reel.best(_recording(rs), 3)] == [2, 4, 5]
 
 
 def test_distance_skips_jumps_and_rally_changes():
@@ -79,7 +80,7 @@ def test_player_stats_count_shots_and_rallies():
     )
     r2 = Rally(2, 5.0, 6.0, "last hit", [_hit(5.5, "P2", 2)])
     pos = {f: {"P1": Placed((5.0, 2.0 + f / 30), (0, 0, 1, 1))} for f in range(61)}
-    stats = {s.player: s for s in report.player_stats(_booking([r1, r2], pos))}
+    stats = {s.player: s for s in report.player_stats(_recording([r1, r2], pos))}
     assert (stats["P1"].shots, stats["P1"].rallies) == (2, 1)
     assert (stats["P2"].shots, stats["P2"].rallies) == (2, 2)
     assert abs(stats["P1"].distance_m - 2.0) < 0.15  # smoothing trims the ends

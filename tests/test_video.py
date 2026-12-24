@@ -2,7 +2,7 @@ import cv2
 import numpy as np
 import pytest
 
-from padelcam import video
+from padelcam.media import video
 
 
 @pytest.fixture(scope="module")

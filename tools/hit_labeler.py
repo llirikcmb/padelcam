@@ -52,8 +52,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from padelcam import config, files, video
+from padelcam import config, files
 from padelcam.ball import track
+from padelcam.media import video
 
 WIN = "hit labeler"
 VIEW_W = 1280  # fits a 1920 x 1080 screen with the bar and title

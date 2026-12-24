@@ -1,10 +1,11 @@
 import numpy as np
 
-from padelcam import hits, pose, rallies
 from padelcam.ball import events
 from padelcam.ball.events import Event
 from padelcam.ball.track import BallPoint
 from padelcam.files import Player
+from padelcam.people import pose
+from padelcam.play import hits, rallies
 
 
 def cand(t, near=True):

@@ -10,8 +10,10 @@ import cv2
 import numpy as np
 from pydantic import ValidationError
 
-from padelcam import calib, config, video
+from padelcam import config
 from padelcam.cli.common import fail
+from padelcam.geometry import calib
+from padelcam.media import video
 
 
 def _feature_names() -> list[str]:

@@ -11,26 +11,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from padelcam import (
-    booking,
-    calib,
-    config,
-    cuts,
-    debug,
-    detect,
-    files,
-    hits,
-    identity,
-    inplay,
-    people,
-    players,
-    pose,
-    rallies,
-    reel,
-    report,
-    video,
-)
+from padelcam import config, files
 from padelcam.cli.common import end_s, fail, load_play, settings_arg, used, window_args
+from padelcam.geometry import calib
+from padelcam.media import cuts, video
+from padelcam.output import debug, recording, reel, report
+from padelcam.people import detect, identity, inplay, players, pose, tracking
+from padelcam.play import hits, rallies
 
 
 def _track_args(p: argparse.ArgumentParser) -> None:
@@ -69,7 +56,7 @@ def _track(args, frames=None) -> int:
     t0 = time.perf_counter()
 
     def rows():
-        for fr, tracks, ms in people.track(
+        for fr, tracks, ms in tracking.track(
             args.video,
             settings,
             detector,
@@ -462,7 +449,7 @@ def _report_args(p: argparse.ArgumentParser) -> None:
 
 def _report(args) -> int:
     settings = config.load_settings(args.settings)
-    b = booking.load(
+    b = recording.load(
         args.rallies,
         args.hits,
         args.positions,

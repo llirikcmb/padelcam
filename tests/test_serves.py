@@ -1,8 +1,8 @@
 import numpy as np
 
-from padelcam import serves
-from padelcam.detect.base import Track
-from padelcam.players import Candidate, Foot
+from padelcam.people import serves
+from padelcam.people.detect.base import Track
+from padelcam.people.players import Candidate, Foot
 
 
 def cand(tid, xy):

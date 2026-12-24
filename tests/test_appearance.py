@@ -1,6 +1,6 @@
 import numpy as np
 
-from padelcam import appearance
+from padelcam.people import appearance
 
 TURF = (170, 95, 40)  # BGR
 

@@ -37,8 +37,8 @@ import numpy as np
 from scipy.optimize import least_squares
 
 from padelcam.ball.track import Tracklet
-from padelcam.camera import Camera
-from padelcam.court import LENGTH_M, WIDTH_M
+from padelcam.geometry.camera import Camera
+from padelcam.geometry.court import LENGTH_M, WIDTH_M
 
 G = 9.81
 TAU_S = 3.0  # air drag as a linear time constant (a padel ball at ~15 m/s)

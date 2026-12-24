@@ -48,11 +48,12 @@ import cv2
 import numpy as np
 from ball_labeler import Reader, load_labels, save_labels
 
-from padelcam import files, video
+from padelcam import files
 from padelcam.ball import track
 from padelcam.ball.carried import holder
 from padelcam.ball.evaluate import RADIUS_PX
 from padelcam.ball.reject import rejector
+from padelcam.media import video
 
 MAIN = "ball review"
 ZOOM = "ball review: -0.2 / -0.1 / now / +0.1 / +0.2 s"

@@ -2,7 +2,7 @@ import numpy as np
 
 from padelcam.ball import flight
 from padelcam.ball.track import Tracklet
-from padelcam.camera import Camera
+from padelcam.geometry.camera import Camera
 from tests.test_camera import synthetic
 
 

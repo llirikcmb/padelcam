@@ -1,6 +1,6 @@
 import numpy as np
 
-from padelcam import inplay, pose
+from padelcam.people import inplay, pose
 
 
 def test_window_means_over_finite_samples():

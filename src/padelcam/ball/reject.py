@@ -9,8 +9,8 @@ from padelcam import config
 from padelcam.ball import flight
 from padelcam.ball.carried import carried
 from padelcam.ball.track import Tracklet
-from padelcam.camera import Camera
 from padelcam.files import read_boxes
+from padelcam.geometry.camera import Camera
 
 
 def rejector(

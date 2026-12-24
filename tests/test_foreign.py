@@ -2,9 +2,9 @@ import numpy as np
 
 from padelcam.ball.foreign import MIN_RALLY_S, Picture, Play, Rules
 from padelcam.ball.track import Tracklet
-from padelcam.camera import Camera
 from padelcam.files import Player
-from padelcam.pose import L_WRIST, Poses
+from padelcam.geometry.camera import Camera
+from padelcam.people.pose import L_WRIST, Poses
 from tests.test_camera import synthetic
 
 CAM = Camera.from_court(synthetic())

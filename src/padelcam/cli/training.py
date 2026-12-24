@@ -6,11 +6,14 @@ import argparse
 import json
 from pathlib import Path
 
-from padelcam import config, files, hits, inplay, video
+from padelcam import config, files
 from padelcam.ball.evaluate import RADIUS_PX, load_labels, score
 from padelcam.ball.foreign import rejector
 from padelcam.ball.track import ball_track
 from padelcam.cli.common import fail, load_play, settings_arg, used
+from padelcam.media import video
+from padelcam.people import inplay
+from padelcam.play import hits
 
 
 def _hits_args(p: argparse.ArgumentParser) -> None:

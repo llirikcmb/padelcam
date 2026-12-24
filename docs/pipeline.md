@@ -24,6 +24,19 @@ its own, writing the same files they write alone. `make stages` runs
 `data/samples/<name>.mp4` (START 0, no DURATION). The formats of these
 files are written and read in one place, `padelcam.files`.
 
+The code is layered as the stages are; a package imports only the ones
+above it in this list (and `config`, `files`, `trees`, shared by all):
+
+| package | what |
+|---|---|
+| `padelcam.media` | the recording: frames, sound, edit cuts |
+| `padelcam.geometry` | the court, the lens, the camera, the calibration |
+| `padelcam.people` | people detected and tracked, the four players, who is who, poses, in play or not |
+| `padelcam.ball` | the ball: detector, track, the rules against false balls |
+| `padelcam.play` | hits, catches, rallies |
+| `padelcam.output` | the stage files read back, the report, the videos |
+| `padelcam.cli` | the commands |
+
 ## Court calibration
 
 Once per camera: `make calibrate` to click a few court points roughly,
@@ -31,8 +44,8 @@ Once per camera: `make calibrate` to click a few court points roughly,
 homography together against the court's own painted lines, wall edges
 and net, measured on a clean plate (the median of frames across the
 match, so the players vanish). `make drift` checks the calibration every
-10 minutes of the recording. Code: `padelcam.calib`. The calibrations of
-the five matches are in `configs/`.
+10 minutes of the recording. Code: `padelcam.geometry.calib`. The
+calibrations of the five matches are in `configs/`.
 
 ## Players (`track`, `cuts`, `players`)
 
@@ -50,8 +63,8 @@ the five matches are in `configs/`.
   override position, keeps labels from teleporting (except across edit
   cuts) and applies the serving and receiving order: one player serves
   a whole game, and each receiver takes the serve on the same side for
-  a whole set. Code: `padelcam.players`,
-  `appearance`, `identity`, `serves`, `cuts`.
+  a whole set. Code: `padelcam.people` (`players`, `appearance`,
+  `identity`, `serves`), `padelcam.media.cuts`.
 
 Output: positions in metres per frame, a handover log, and with
 `--debug-write` an annotated video.
@@ -103,8 +116,8 @@ Code: `padelcam.ball`.
 `hit-candidates` also stores what `rallies` needs from the ball track:
 where the ball stops at the net, where a player catches it (the track
 ends at the player's hands and the pose has a wrist there) and how it
-leaves each hitter. Code: `padelcam.hits`, `padelcam.catches`,
-`padelcam.audio`.
+leaves each hitter. Code: `padelcam.play.hits`, `padelcam.play.catches`,
+`padelcam.media.audio`.
 
 ## Rallies (`poses`, `rallies`)
 
@@ -113,7 +126,7 @@ leaves each hitter. Code: `padelcam.hits`, `padelcam.catches`,
 - In play or not: from the pose of all four players (in a rally they
   crouch, raise the racket, follow the ball; between points they walk,
   straighten up, turn away), scored by gradient-boosted trees
-  (`padelcam.inplay`).
+  (`padelcam.people.inplay`).
 - A rally: a stretch in play with its hits and those up to 2 s before
   it. It ends where the ball stops at the net or a player catches it,
   else 1.1 s after the last hit; an edit cut ends it too, and so does
@@ -129,13 +142,14 @@ leaves each hitter. Code: `padelcam.hits`, `padelcam.catches`,
   serving.
 
 `rallies` writes `rallies.csv` (start, end, how it ended, hits) and the
-hits with their rally. Code: `padelcam.inplay`, `padelcam.rallies`.
+hits with their rally. Code: `padelcam.people.inplay`,
+`padelcam.play.rallies`.
 
 ## Report and videos (`report`)
 
 `report` reads the rallies with their hits, the players' positions, the
 ball track, the poses and the calibration, and writes into one folder
-per booking:
+per recording:
 
 - `report.html` and `report.json`: the rallies, how much of the time
   the ball was in play, the shots; per player shots, rallies they hit
@@ -170,8 +184,8 @@ Two options give a second highlights reel:
   (`scripts/readme_gifs.py`).
 
 Text is drawn in Noto Sans (SIL Open Font License, bundled). Code:
-`padelcam.report`, `padelcam.reel`, `padelcam.overlay`, `padelcam.epic`,
-`padelcam.scene`, `padelcam.booking`.
+`padelcam.output` (`report`, `reel`, `overlay`, `epic`, `scene`,
+`recording`).
 
 ## Training and measuring
 

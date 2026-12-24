@@ -20,7 +20,7 @@ click shows as lines that miss the real ones. The lines are drawn through
 the lens model of an existing file, or none: with a wide lens they bend
 away from the real lines near the edges of the picture, which the next
 step (`make fit`) corrects. `--lens K1,K2` sets the radial distortion
-(see padelcam.lens); an existing file keeps its lens and points.
+(see padelcam.geometry.lens); an existing file keeps its lens and points.
 """
 
 from __future__ import annotations
@@ -34,7 +34,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from padelcam import config, court, lens, overlay, video
+from padelcam import config
+from padelcam.geometry import court, lens
+from padelcam.media import video
+from padelcam.output import overlay
 
 # From the far end towards the camera, left to right, as the camera sees the
 # court: (name, what to call it, where exactly to click).

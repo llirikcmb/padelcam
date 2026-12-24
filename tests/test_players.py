@@ -1,9 +1,9 @@
 import numpy as np
 
-from padelcam import court, lens
 from padelcam.config import PlayersConfig
-from padelcam.detect.base import Track
-from padelcam.players import (
+from padelcam.geometry import court, lens
+from padelcam.people.detect.base import Track
+from padelcam.people.players import (
     Geometry,
     HeightModel,
     Roster,

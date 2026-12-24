@@ -11,16 +11,16 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from padelcam import booking, config, epic, reel, video
-from padelcam.inplay import Play
+from padelcam import config
+from padelcam.media import video
+from padelcam.output import epic, recording, reel
+from padelcam.people.inplay import Play
 
 ROOT = Path(__file__).resolve().parents[1]
 STEM = "match_a_1500"
 OUT = ROOT / "docs/media"
 # (file, rally, from, to (s of the recording), epic)
-CLIPS = (
-    ("serious.gif", 8, 1627.4, 1634.4, False),
-)
+CLIPS = (("serious.gif", 8, 1627.4, 1634.4, False),)
 WIDTH, FPS = 640, 15
 GIF_FILTER = (
     "fps={fps},scale={width}:-1:flags=lanczos,split[a][b];"
@@ -32,7 +32,7 @@ GIF_FILTER = (
 def main() -> None:
     d = ROOT / "data"
     settings = config.load_settings(ROOT / "configs/settings.json")
-    b = booking.load(
+    b = recording.load(
         d / f"rallies/{STEM}.csv",
         d / f"rallies/{STEM}_hits.csv",
         d / f"positions/{STEM}.jsonl",

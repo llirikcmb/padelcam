@@ -2,9 +2,9 @@ import cv2
 import numpy as np
 import pytest
 
-from padelcam import calib, court
-from padelcam.court import Homography
-from padelcam.lens import Lens
+from padelcam.geometry import calib, court
+from padelcam.geometry.court import Homography
+from padelcam.geometry.lens import Lens
 
 SIZE = (960, 540)
 # A back-wall view at half resolution: the far half and the near service

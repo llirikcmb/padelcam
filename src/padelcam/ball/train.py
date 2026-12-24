@@ -34,10 +34,10 @@ import cv2
 import numpy as np
 import torch
 
-from padelcam import video
 from padelcam.ball import wasb
 from padelcam.ball.detect import blobs
 from padelcam.ball.evaluate import RADIUS_PX, Label
+from padelcam.media import video
 
 log = logging.getLogger(__name__)
 

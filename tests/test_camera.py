@@ -1,8 +1,9 @@
 import cv2
 import numpy as np
 
-from padelcam import config, court
-from padelcam.camera import Camera
+from padelcam import config
+from padelcam.geometry import court
+from padelcam.geometry.camera import Camera
 
 
 def synthetic(f=900.0, centre=(5.0, 21.0, 2.5), size=(1920, 1080)):

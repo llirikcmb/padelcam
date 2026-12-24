@@ -2,7 +2,7 @@
 # requires-python = ">=3.10,<3.13"
 # dependencies = ["chatterbox-tts", "demucs", "soundfile", "numpy", "setuptools<81"]
 # ///
-"""Make epic mode's announcer lines (padelcam.epic) from a reference
+"""Make epic mode's announcer lines (padelcam.output.epic) from a reference
 recording of the phrases, in a synthetic voice.
 
 For each line: cut it from the reference recording; for some, keep the

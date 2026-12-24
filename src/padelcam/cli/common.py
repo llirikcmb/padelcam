@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from padelcam.inplay import Play
+from padelcam.people.inplay import Play
 
 SETTINGS = Path("configs/settings.json")
 
@@ -36,7 +36,7 @@ def used(with_sound: bool) -> str:
 
 
 def load_play(positions, poses, cut_file, settings) -> Play | None:
-    """padelcam.inplay.Play, if the poses are given."""
+    """padelcam.people.inplay.Play, if the poses are given."""
     if poses is None:
         return None
     return Play.load(positions, poses, Path(settings.rallies.model), cut_file)

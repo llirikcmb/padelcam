@@ -2,9 +2,9 @@ import itertools
 
 import numpy as np
 
-from padelcam import appearance, identity
-from padelcam.detect.base import Track
-from padelcam.players import Candidate, Foot
+from padelcam.people import appearance, identity
+from padelcam.people.detect.base import Track
+from padelcam.people.players import Candidate, Foot
 
 
 def desc(bin_):

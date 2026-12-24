@@ -28,9 +28,9 @@ from pathlib import Path
 
 import numpy as np
 
-from padelcam import appearance
-from padelcam.court import NET_Y
-from padelcam.detect.base import Track
+from padelcam.geometry.court import NET_Y
+from padelcam.people import appearance
+from padelcam.people.detect.base import Track
 
 
 def _header_line(header: dict) -> str:
@@ -184,7 +184,9 @@ class Position:
     track: int
     xy_m: tuple[float, float]  # feet, court metres
     box: tuple[float, float, float, float]  # pixels
-    hidden: str | None  # why the feet were extrapolated (padelcam.players), or None
+    hidden: (
+        str | None
+    )  # why the feet were extrapolated (padelcam.people.players), or None
     on_court: bool
 
 

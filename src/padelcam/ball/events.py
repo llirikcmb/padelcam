@@ -4,7 +4,7 @@ A ball in free flight draws a smooth arc in the image (a parabola, near
 enough, over a second or so). The track is cut into the fewest pieces
 that each fit a quadratic within a few pixels; neighbouring pieces share
 their end point, and those shared points are the events. Whether an event
-is a hit is for padelcam.hits to say.
+is a hit is for padelcam.play.hits to say.
 
 A racket often hides the ball at the very moment it hits it, and a served
 ball is often first seen only after the serve. So gaps give events too:
@@ -26,7 +26,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from padelcam.ball.track import BallPoint as Point
-from padelcam.court import NET_Y
+from padelcam.geometry.court import NET_Y
 
 # Event.kind, what found the event
 CORNER = "corner"  # the seen path bends: one smooth arc ends and the next begins

@@ -5,8 +5,9 @@ import cv2
 import numpy as np
 import pytest
 
-from padelcam import appearance, config, files, people, players
-from padelcam.detect.base import Detections, Track
+from padelcam import config, files
+from padelcam.people import appearance, players, tracking
+from padelcam.people.detect.base import Detections, Track
 from tests.test_players import GEO, HOM
 
 
@@ -54,7 +55,7 @@ def test_track_writes_and_reads_back(clip, tmp_path):
     out = tmp_path / "t.jsonl"
     rows = (
         (fr.index, fr.t_s, tr)
-        for fr, tr, _ in people.track(
+        for fr, tr, _ in tracking.track(
             clip, settings, FakeDetector(boxes), PassTracker()
         )
     )
@@ -91,7 +92,7 @@ def test_track_with_a_plate_stores_descriptors(clip, tmp_path):
     out = tmp_path / "t.jsonl"
     rows = (
         (fr.index, fr.t_s, tr)
-        for fr, tr, _ in people.track(
+        for fr, tr, _ in tracking.track(
             clip, settings, FakeDetector([box]), PassTracker(), plate=plate
         )
     )
@@ -119,7 +120,7 @@ class MovingDetector(FakeDetector):
 def test_people_every_detects_every_nth_frame_and_draws_the_rest(clip):
     settings = config.Settings(processing_fps=10, people_every=3)
     det = MovingDetector()
-    got = list(people.track(clip, settings, det, PassTracker()))
+    got = list(tracking.track(clip, settings, det, PassTracker()))
     assert det.calls == 4  # frames 0, 3, 6, 9 of 10
     assert [fr.index for fr, _, _ in got] == list(range(10))
     x1 = [tr[0].xyxy[0] for _, tr, _ in got]
@@ -132,6 +133,6 @@ def test_interpolate_keeps_tracks_seen_on_both_sides():
         Track(1, "person", 0.8, (10, 20, 30, 40)),
         Track(3, "person", 0.9, (1, 1, 2, 2)),
     ]
-    (t,) = people.interpolate(a, b, 0.5)
+    (t,) = tracking.interpolate(a, b, 0.5)
     assert (t.id, t.xyxy) == (1, (5, 10, 20, 25))
     assert t.conf == pytest.approx(0.6)

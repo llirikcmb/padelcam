@@ -1,6 +1,6 @@
 import numpy as np
 
-from padelcam import audio
+from padelcam.media import audio
 
 
 def clicks(times, length_s, rate=audio.RATE, seed=0):

@@ -1,7 +1,7 @@
-from padelcam import catches
 from padelcam.ball.events import END, Event
 from padelcam.ball.track import BallPoint
 from padelcam.files import Player
+from padelcam.play import catches
 
 FPS = 25.0
 BOX = (100.0, 100.0, 140.0, 200.0)  # a player 100 px tall

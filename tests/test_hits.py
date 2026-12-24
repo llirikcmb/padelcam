@@ -1,9 +1,11 @@
+import pickle
+
 import numpy as np
 import pytest
 
-from padelcam import hits
 from padelcam.ball.events import Event
 from padelcam.files import Player
+from padelcam.play import hits
 
 
 def player(name, box, near, y=None):
@@ -125,3 +127,12 @@ def test_features_without_a_velocity_before():
     assert f["log_speed_in"] == 0 and f["cos"] == 0
     assert abs(f["horiz_out"] - 0.6) < 1e-6
     assert set(f) >= set(hits.FEATURES)
+
+
+def test_models_files_from_before_padelcam_play_load(tmp_path):
+    new = pickle.dumps({"video": (["rel_y"], None, hits.Decoder(bias=-2.0))}, 2)
+    old = new.replace(b"cpadelcam.play.hits\nDecoder\n", b"cpadelcam.hits\nDecoder\n")
+    assert old != new
+    (tmp_path / "hits.pkl").write_bytes(old)
+    m = hits.load_models(tmp_path / "hits.pkl")["video"]
+    assert m.features == ["rel_y"] and m.decoder == hits.Decoder(bias=-2.0)

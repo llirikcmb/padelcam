@@ -3,7 +3,8 @@ import json
 import numpy as np
 import pytest
 
-from padelcam import config, court, lens
+from padelcam import config
+from padelcam.geometry import court, lens
 
 # The camera geometry of the PadelTracker100 broadcast view (its fixed
 # homography applied to the court corners), as a realistic calibration.

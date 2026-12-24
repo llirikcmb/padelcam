@@ -75,7 +75,7 @@ crops judged by eye on 160 crops per match (`tools/identity_sheet.py`).
 | B | far pair crossed from 11:00; all four after the change of ends | 1 / 160 (a spectator box) | 3 / 0 |
 | C | labels move between people every minute | 0 / 160 | 2 / 0 |
 
-Decisions (`padelcam.identity`), in the order the failures showed up:
+Decisions (`padelcam.people.identity`), in the order the failures showed up:
 
 - Segments are appearance-pure: they end at a missed frame, where the
   mean descriptor of 15 boxes before and after differs by over 0.35,
@@ -88,7 +88,7 @@ Decisions (`padelcam.identity`), in the order the failures showed up:
 - A segment may stay unlabelled at 1 + 0.5 per second.
 - Partners share a half, opponents do not: 0.5 per second. Colour alone
   cannot tell a dark shirt far away from another close up.
-- Serves (`padelcam.serves`, from positions only): a receiving pair on
+- Serves (`padelcam.people.serves`, from positions only): a receiving pair on
   other sides than at its last receive costs 8, a new server within a
   game 3; the partner within 4.5 m of the net. Sides are the players'
   own (a far player's left is the camera's right). Serves found in ten

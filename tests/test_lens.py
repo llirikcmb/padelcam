@@ -1,6 +1,6 @@
 import numpy as np
 
-from padelcam import lens
+from padelcam.geometry import lens
 
 
 def _bend(lens_, pts):

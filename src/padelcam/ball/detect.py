@@ -22,9 +22,9 @@ import numpy as np
 import torch
 
 from padelcam import files
-from padelcam import video as vid
 from padelcam.ball import wasb
 from padelcam.ball.contrast import OFFSETS_S, Buffer
+from padelcam.media import video as vid
 
 log = logging.getLogger(__name__)
 COMPILE_MODE = "max-autotune-no-cudagraphs"  # torch.compile; see BallDetector
