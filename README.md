@@ -1,10 +1,9 @@
 # padelcam
 
-padelcam helps padel club owners turn the recordings of their existing
-court camera into something their players want, by analysing the video
-automatically — no extra cameras, no sensors, no editing — so that after
-every match each player gets a report with their numbers, the match
-without the dead time and a reel of the best rallies.
+padelcam helps padel club owners give their players more from every
+match by analysing the video of the camera already above the court, so
+that after the game each player gets a report with their numbers, the
+match without the dead time and a reel of the best rallies.
 
 Match analysis from one fixed padel-court camera, offline: who the four
 players are and where they move, where the ball is, every shot and
