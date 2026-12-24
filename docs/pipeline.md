@@ -176,7 +176,8 @@ Two options give a second highlights reel:
   Unstoppable, 15 Godlike). The voice lines are kept in
   `src/padelcam/assets/epic`: Kokoro-82M's preset voice `am_onyx`,
   given the intonation and loudness contour of a guide take of the
-  phrases with Chatterbox VC, and the "M-M-M-" stutter built (`scripts/voice_reference.py`, `scripts/epic_voice.py`).
+  phrases with Chatterbox VC, and the "M-M-M-" stutter built
+  (`scripts/voice_reference.py`, `scripts/epic_voice.py`).
 - `--data-view`: everything drawn on the court and hall rendered from
   the calibration through the camera model and lens (floor, lines,
   glass, net) instead of the recording, the players as their pose

@@ -539,7 +539,7 @@ def main() -> int:
     und = {k: tuple(ln.undistort(np.array(p))[0]) for k, p in pts.items()}
     for name, err in hom.reprojection_errors(und).items():
         print(f"  {name:20s} {err:5.1f} px")
-    # Reference still next to the config, as cambox does for zones.
+    # The still with the court drawn on, next to the config, to check it by eye.
     ref = args.out.with_suffix(".jpg")
     shown = base.copy()
     draw_court(shown, pts, ln)
